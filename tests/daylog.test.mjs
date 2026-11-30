@@ -112,3 +112,19 @@ test("logAddedMessage says what was added and the day's sets", () => {
   assert.equal(L.logAddedMessage({ name: "Bench press", added: 3, set: x, unit: "kg", total: 6 }), "Bench press: 3 sets added, 60 kg × 10 reps. 6 sets on this day.");
   assert.equal(L.logAddedMessage({ name: "Push-up", added: 1, set: { reps: 12 }, unit: "kg", total: 1 }), "Push-up: 1 set added, 12 reps. 1 set on this day.");
 });
+
+test("logCardOrder keeps cards with no sets after the logged ones, once each", () => {
+  const sets = [set("bench"), set("bb-row"), set("bench")];
+  assert.deepEqual(L.logCardOrder(sets), ["bench", "bb-row"]);
+  assert.deepEqual(L.logCardOrder(sets, ["x-cable-y-raise", "bench"]), ["bench", "bb-row", "x-cable-y-raise"]);
+  assert.deepEqual(L.logCardOrder([], ["back-squat"]), ["back-squat"]);
+});
+
+test("emptiedBy names the exercise only when its last set is deleted", () => {
+  const sets = [set("bench"), set("bb-row"), set("bench")];
+  assert.equal(L.emptiedBy(sets, 0), null);
+  assert.equal(L.emptiedBy(sets, 2), null);
+  assert.equal(L.emptiedBy(sets, 1), "bb-row");
+  assert.equal(L.emptiedBy([set("bench")], 0), "bench");
+  assert.equal(L.emptiedBy(sets, 5), null);
+});

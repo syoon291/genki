@@ -12,7 +12,7 @@
 // rotation position, the session in progress, the unit and the plan form in `meta`.
 import * as db from "./db.js";
 import * as L from "./workouts.js";
-import { esc, int, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn } from "./ui.js";
+import { esc, int, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn, singleFlight } from "./ui.js";
 
 let rerender = () => {};
 export function setLiftRerender(fn) { rerender = fn; }
@@ -24,7 +24,8 @@ const DAY = L.DAY;
 let S = null;          // state as of the last render
 let sub = "log";       // "log" | "progress" | "settings" | "train" | "plan"; resets on reload
 let day = L.localDayKey(); // the day the log shows (YYYY-MM-DD, local); resets to today on reload
-const pending = {};    // day -> exercise ids added to the log with no set yet (not stored)
+const pending = {};    // day -> exercise ids on screen with no set (just added, or last set deleted); not stored, dropped on leaving the day
+const adding = new Set(); // "day|exId" of cards whose Add is still writing: a second tap or Enter is dropped
 let earlierShown = 10; // how many earlier days the log lists
 let lastSaved = null;  // summary card after finishing a session
 let note = null;       // { text, tone } for the Plan tab's status line, shown once
@@ -84,6 +85,13 @@ export function showLog() { sub = "log"; }
 
 // ---------- the day log ----------
 
+// Show another day. Empty cards (no sets) belong to the day they were on screen
+// for, so leaving it drops them.
+function goDay(key) {
+  if (key !== day) delete pending[day];
+  day = key;
+}
+
 function dayTitle(key) {
   const today = L.localDayKey();
   if (key === today) return "Today";
@@ -107,8 +115,7 @@ function viewLog() {
   const rec = logRec();
   const sets = rec ? rec.sets : [];
   const others = S.sessions.filter((s) => s.id !== L.logId(day) && L.sessionDay(s) === day && s.sets.length);
-  const order = L.exerciseOrder(sets);
-  for (const id of pending[day] || []) if (!order.includes(id)) order.push(id);
+  const order = L.logCardOrder(sets, pending[day]);
   const allSets = [...sets, ...others.flatMap((s) => s.sets)];
   const nEx = new Set(allSets.map((x) => x.exId)).size;
   const vol = allSets.reduce((a, x) => a + L.setLoad(x), 0);
@@ -667,9 +674,15 @@ function focusEntry(exId) {
   if (el) el.focus();
 }
 
-// Adds sets to `exId` on the shown day and says so.
-async function addSets(exId, make) {
+// Adds sets to `exId` on the shown day and says so. One add per card at a time:
+// a double tap on Add (or Enter pressed twice) while the first is still saving
+// is dropped, the same guard the sheets' Add buttons use (singleFlight).
+function addSets(exId, make) {
   const key = day;
+  return singleFlight(adding, `${key}|${exId}`, () => writeSets(key, exId, make)) || Promise.resolve();
+}
+
+async function writeSets(key, exId, make) {
   const res = await queue(async () => {
     const rec = await db.get("workouts", L.logId(key));
     const sets = rec ? [...rec.sets] : [];
@@ -689,6 +702,7 @@ async function addSets(exId, make) {
 export async function handleLiftSubmit(form) {
   if (!S) await load();
   const exId = form.dataset.liftForm;
+  if (adding.has(`${day}|${exId}`)) return; // still saving the last Add: do not flag or re-read the box
   const reps = form.elements.reps, w = form.elements.w;
   const entry = L.parseSetEntry(reps.value);
   if (!entry) { reps.setAttribute("aria-invalid", "true"); reps.focus(); return; }
@@ -765,12 +779,19 @@ function openSetEdit(i) {
     </form>`, {
     click: async (act) => {
       if (act !== "del") return;
-      await queue(async () => {
+      const emptied = await queue(async () => {
         const rec = await db.get("workouts", L.logId(key));
-        if (!rec || rec.sets[i]?.exId !== x.exId) return;
+        if (!rec || rec.sets[i]?.exId !== x.exId) return null;
         await saveDay(key, rec.sets.filter((_, j) => j !== i), rec);
+        // Its last set: the card stays on screen, empty, like a just-added exercise.
+        const gone = L.emptiedBy(rec.sets, i);
+        if (gone) (pending[key] ||= []).includes(gone) || pending[key].push(gone);
+        return gone;
       });
       await rerender();
+      // The sheet's own close handler returns focus on a timer (to a set button, which
+      // the re-render may have moved); queue ours behind it so the reps box wins.
+      if (emptied) document.getElementById("panel-dialog").addEventListener("close", () => setTimeout(() => focusEntry(emptied), 0), { once: true });
       closePanel();
       announce(`${name}: set deleted. ${plural(await daySetCount(key), "set")} on this day.`);
     },
@@ -802,11 +823,11 @@ export async function handleLiftClick(act, el) {
   switch (act) {
     case "lift-sub": if (el.dataset.val === "plans") showPlans(); else sub = el.dataset.val; rerender(); toTop(); break;
     case "lift-goto-train": sub = "train"; break; // the link changes the hash, which renders
-    case "lift-goto-log": sub = "log"; day = L.localDayKey(); break;
-    case "lift-prev": day = L.shiftDayKey(day, -1); rerender(); break;
-    case "lift-next": if (day < L.localDayKey()) { day = L.shiftDayKey(day, 1); rerender(); } break;
-    case "lift-today": day = L.localDayKey(); rerender(); break;
-    case "lift-day": day = el.dataset.day; rerender(); toTop(); break;
+    case "lift-goto-log": sub = "log"; goDay(L.localDayKey()); break;
+    case "lift-prev": goDay(L.shiftDayKey(day, -1)); rerender(); break;
+    case "lift-next": if (day < L.localDayKey()) { goDay(L.shiftDayKey(day, 1)); rerender(); } break;
+    case "lift-today": goDay(L.localDayKey()); rerender(); break;
+    case "lift-day": goDay(el.dataset.day); rerender(); toTop(); break;
     case "lift-more-days": earlierShown += 20; rerender(); break;
     case "lift-pick": openPicker(); break;
     case "lift-set-edit": openSetEdit(+el.dataset.i); break;

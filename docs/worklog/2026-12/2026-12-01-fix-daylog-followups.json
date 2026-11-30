@@ -1,0 +1,1 @@
+{"date":"2026-12-01","project":"genki","summary":"The day log drops a second Add (double tap or Enter twice) while the first is saving, via the sheets' singleFlight guard per card, and deleting an exercise's last set keeps its card on screen, empty with the cursor in its reps box, until Remove or leaving the day.","pr":28}
