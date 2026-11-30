@@ -605,3 +605,176 @@ export function fromHistoryFile(raw) {
   }
   return { unit: UNITS.includes(d.unit) ? d.unit : "kg", exercises, sessions };
 }
+
+// ---------- owner exercise ids ----------
+// An owner exercise's id is "x-" plus a slug of its name. A name with letters the
+// slug drops (Korean, Japanese, Cyrillic...) keeps the slug of its Latin part plus
+// a hash of the whole name, so "벤치" and "스쿼트" never share x-exercise. The
+// history converter (scripts/workout-history.mjs) and the app's "Add '<name>'"
+// make ids the same way, so the same name gets the same id on both paths.
+export const slugText = (s) => String(s).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "exercise";
+// FNV-1a of the name, base 36: the same name always gets the same id.
+const nameHash = (s) => { let h = 0x811c9dc5; for (const c of String(s).normalize("NFC")) { h ^= c.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(36).padStart(7, "0"); };
+export const exerciseSlug = (name) => {
+  const base = slugText(name);
+  const lost = /[\p{L}\p{N}]/u.test(String(name).normalize("NFKD").replace(/[\p{M}a-z0-9]/giu, ""));
+  return lost ? `${base === "exercise" ? "ex" : base.slice(0, 50).replace(/-$/, "")}-${nameHash(name)}` : base;
+};
+
+// A typed exercise name, tidied: spaces collapsed, at most 80 characters.
+export const cleanExerciseName = (name) => String(name ?? "").normalize("NFC").replace(/\s+/g, " ").trim().slice(0, 80);
+
+// The id for a new owner exercise called `name`, given the owner exercises genki
+// has ({ id: name }). A slug already taken by another name gets a counter (-2,
+// -3, ...), never a shared id; the same name gets its existing id back.
+export function ownerExerciseId(name, names = {}) {
+  name = cleanExerciseName(name);
+  const base = `x-${exerciseSlug(name)}`;
+  let id = base;
+  for (let n = 2; names[id] != null && names[id] !== name; n++) id = `${base.slice(0, 62 - String(n).length - 1)}-${n}`;
+  return id;
+}
+
+// An exercise already known under this name (library or owner, ignoring case and
+// spacing), or null: "bench press" picks the library's Bench press.
+export function findExercise(name, names = {}) {
+  const key = cleanExerciseName(name).toLowerCase();
+  if (!key) return null;
+  const lib = EX.find((e) => e.name.toLowerCase() === key);
+  if (lib) return lib.id;
+  return Object.keys(names).find((id) => String(names[id]).toLowerCase() === key) ?? null;
+}
+
+// ---------- the day log (free-form workouts) ----------
+// A free-form day is a normal `workouts` session record, one per local day, with
+// the fixed id "d-YYYY-MM-DD", a local-noon date and source "log". Progress, PRs,
+// estimated 1RM, the CSV and sync read it like any other session.
+export const LOG_SOURCE = "log";
+const pad2 = (n) => String(n).padStart(2, "0");
+export const localDayKey = (d = Date.now()) => { const x = new Date(d); return `${x.getFullYear()}-${pad2(x.getMonth() + 1)}-${pad2(x.getDate())}`; };
+export const logId = (key) => `d-${key}`;
+export const dayNoon = (key) => { const [y, m, d] = key.split("-").map(Number); return new Date(y, m - 1, d, 12).toISOString(); };
+export function shiftDayKey(key, n) { const [y, m, d] = key.split("-").map(Number); return localDayKey(new Date(y, m - 1, d + n, 12)); }
+
+// The local day a session belongs to: a day log's own key, else its date's day.
+export const sessionDay = (s) => (typeof s.id === "string" && /^d-\d{4}-\d{2}-\d{2}$/.test(s.id) ? s.id.slice(2) : localDayKey(s.date));
+
+// The day log record for `key` with these sets (an existing record keeps its name).
+// Its date is local noon that day, or now when that is earlier (logging today
+// before noon), so "last 7 days" windows that end now count today's sets.
+export function logRecord(key, sets, existing = null, now = Date.now()) {
+  const noon = dayNoon(key);
+  return { id: logId(key), date: new Date(Math.min(new Date(noon).getTime(), now)).toISOString(), day: existing?.day || "Workout", sets, source: LOG_SOURCE };
+}
+
+// Exercise ids in the order they were first logged.
+export const exerciseOrder = (sets) => [...new Set(sets.map((x) => x.exId))];
+
+// Sessions grouped by local day, newest first: { key, sessions, sets (count), exIds }.
+export function groupDays(sessions) {
+  const by = new Map();
+  for (const s of sessions) {
+    const key = sessionDay(s);
+    if (!by.has(key)) by.set(key, []);
+    by.get(key).push(s);
+  }
+  return [...by.entries()].sort((a, b) => (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0)).map(([key, list]) => {
+    list.sort((a, b) => new Date(a.date) - new Date(b.date));
+    const all = list.flatMap((s) => s.sets);
+    return { key, sessions: list, sets: all.length, exIds: exerciseOrder(all) };
+  }).filter((d) => d.sets > 0);
+}
+
+// A day in one line, like the food history: "Bench press, Back squat, Barbell row · 9 sets"
+// (the first three exercises, then "+2 more").
+export function daySummary(d, names = {}) {
+  const shown = d.exIds.slice(0, 3).map((id) => exLabel(id, names));
+  const more = d.exIds.length > 3 ? ` +${d.exIds.length - 3} more` : "";
+  return `${shown.join(", ")}${more} · ${d.sets} ${d.sets === 1 ? "set" : "sets"}`;
+}
+
+// How often each exercise was trained: { id: { n (sessions it is in), last (ms) } }.
+export function exerciseUsage(sessions) {
+  const use = {};
+  for (const s of sessions) {
+    const t = new Date(s.date).getTime();
+    for (const id of new Set(s.sets.map((x) => x.exId))) {
+      const u = (use[id] ||= { n: 0, last: 0 });
+      u.n++;
+      if (t > u.last) u.last = t;
+    }
+  }
+  return use;
+}
+
+// The add-exercise picker: every library and owner exercise, the most used first
+// (sessions it is in, across plan, day log and imported history), then the most
+// recently used, then by name. With a query, only names where every typed word
+// starts a word of the name ("dumb cur" finds Dumbbell curl). -> [{ id, name, n }]
+export function pickerList(sessions, names = {}, query = "") {
+  const use = exerciseUsage(sessions);
+  const all = new Map(EX.map((e) => [e.id, e.name]));
+  for (const [id, name] of Object.entries(names)) if (!all.has(id)) all.set(id, name);
+  // Exercises in sessions whose name was lost still show, under their id.
+  for (const id of Object.keys(use)) if (!all.has(id)) all.set(id, exLabel(id, names));
+  const words = cleanExerciseName(query).toLowerCase().split(" ").filter(Boolean);
+  const hits = (name) => {
+    if (!words.length) return true;
+    const nw = name.toLowerCase().split(/[\s\-/(),]+/).filter(Boolean);
+    return words.every((w) => nw.some((x) => x.startsWith(w)));
+  };
+  return [...all.entries()].filter(([, name]) => hits(name)).map(([id, name]) => ({ id, name, n: use[id]?.n || 0, last: use[id]?.last || 0 }))
+    .sort((a, b) => b.n - a.n || b.last - a.last || a.name.localeCompare(b.name))
+    .map(({ id, name, n }) => ({ id, name, n }));
+}
+
+// What the day log's entry box takes: rep notation for one set ("10", "7.4H",
+// "10R:7L"), or several sets at once as "3x10" (3 sets of 10), with an optional
+// weight after @ ("3x10 @ 135", "8 @ 60kg", "5x5@100 lb"). A weight's own unit
+// (kg, lb, lbs) wins over the shown unit.
+// -> { count, set: parseReps result, w: number|null, unit: "kg"|"lb"|null } or null.
+export function parseSetEntry(text) {
+  const s = String(text ?? "").normalize("NFKC").trim();
+  if (!s) return null;
+  const at = s.split("@");
+  if (at.length > 2) return null;
+  let w = null, unit = null;
+  if (at.length === 2) {
+    const m = at[1].trim().replace(/,/g, ".").match(/^(\d+(?:\.\d+)?|\.\d+)\s*(kg|kgs|lb|lbs)?$/i);
+    if (!m) return null;
+    w = +m[1];
+    if (!(w >= 0 && w <= 2000)) return null;
+    if (m[2]) unit = m[2].toLowerCase().startsWith("kg") ? "kg" : "lb";
+  }
+  let reps = at[0].trim(), count = 1;
+  const xm = reps.match(/^(\d{1,2})\s*[x×*]\s*(?=\S)/i);
+  if (xm) { count = +xm[1]; reps = reps.slice(xm[0].length); }
+  if (count < 1 || count > 20) return null;
+  const set = parseReps(reps);
+  if (!set) return null;
+  return { count, set, w, unit };
+}
+
+// The sets an entry adds to `exId`: `count` copies, the weight from the entry (or
+// the weight box, typed in `unit`), in kg to 3 decimals. hard means 0 in reserve;
+// RIR is otherwise not asked for (null). A drop set needs a set before it.
+export function entrySets(exId, entry, weightText = "", unit = "kg", hasBefore = false) {
+  let w = entry.w;
+  let wUnit = entry.unit || unit;
+  if (w == null) { w = parseFloat(cleanSetInput("w", weightText)); wUnit = unit; }
+  const kg = Number.isFinite(w) && w > 0 ? +toKg(w, wUnit).toFixed(3) : 0;
+  const { reps, ...flags } = entry.set;
+  const out = [];
+  for (let i = 0; i < entry.count; i++) {
+    const f = { ...flags };
+    if (!hasBefore && i === 0) delete f.drop;
+    out.push({ exId, w: kg, reps, rir: f.hard ? 0 : null, ...f });
+  }
+  return out;
+}
+
+// What a screen reader hears after sets are added to the day log.
+export function logAddedMessage({ name, added, set, unit, total }) {
+  const load = set.w > 0 ? `${fmtLoad(set.w, unit)} ${unit} × ${spokenReps(set)}` : spokenReps(set);
+  return `${name}: ${added === 1 ? "1 set" : `${added} sets`} added, ${load}. ${total} ${total === 1 ? "set" : "sets"} on this day.`;
+}

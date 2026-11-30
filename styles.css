@@ -555,3 +555,39 @@ fieldset.plain legend { padding: 0; margin-bottom: 6px; }
 .privacy { margin: 8px 0 12px; font-size: 14px; }
 .privacy summary { cursor: pointer; color: var(--accent); padding: 8px 0; min-height: 44px; display: flex; align-items: center; }
 .privacy ul { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 6px; color: var(--ink); }
+
+/* ---------- workouts: the day log ---------- */
+.lift-back { display: inline-flex; align-items: center; gap: 2px; margin-top: 4px; }
+.lift-back svg { width: 18px; height: 18px; stroke-width: 2.2; }
+.lift-back + h2 { margin-top: 0; margin-bottom: 14px; }
+.lift-log .card + .card, .lift-log .card + .lift-ex { margin-top: 12px; }
+.lift-draft .sum-row { align-items: center; }
+h3.lift-ex-name { margin: 0; font-size: 17px; color: var(--ink); text-transform: none; letter-spacing: 0; font-weight: 700; }
+.lift-log-sets { list-style: none; margin: 10px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.lift-log-sets li { border-bottom: 1px solid var(--line); }
+.lift-log-set { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 12px; padding: 6px 2px; border: 0; background: none; color: var(--ink); text-align: left; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.lift-log-set:active { background: var(--surface-2); }
+.lift-log-set .n { min-width: 22px; text-align: center; color: var(--muted); font-weight: 650; }
+.lift-entry { display: grid; grid-template-columns: 1fr 1.6fr auto; gap: 8px; align-items: end; margin-top: 12px; }
+.lift-in { display: grid; gap: 3px; min-width: 0; }
+.lift-in > span { font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding-left: 2px; }
+.lift-in input { width: 100%; min-width: 0; min-height: 46px; padding: 8px 10px; font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; background: var(--bg); border: 1px solid var(--field-line); border-radius: 12px; color: var(--ink); }
+.lift-in input::placeholder { color: color-mix(in srgb, var(--muted) 75%, transparent); font-weight: 500; font-size: 15px; }
+.lift-in input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
+.lift-in input[aria-invalid="true"] { border-color: var(--bad); border-width: 2px; }
+.lift-add { width: auto; min-height: 46px; padding: 8px 18px; }
+.lift-log-ex .lift-row { align-items: center; margin-top: 2px; }
+.lift-add-ex { margin-top: 12px; }
+.lift-empty { margin: 10px 2px 0; }
+.lift-other p { margin: 0 0 8px; }
+.lift-more { margin-top: 28px; }
+.lift-more .entry { color: var(--ink); }
+.lift-more .chev { width: 18px; height: 18px; color: var(--muted); flex: none; }
+.lift-pick-form { margin: 12px 0 6px; }
+.lift-pick { margin-top: 6px; }
+.lift-pick .result { min-height: 48px; }
+.lift-none { padding: 14px; }
+.lift-edit .grid2 { margin-top: 12px; }
+.lift-edit .btn { margin-top: 10px; }
+.lift-today-line { margin: 0 0 12px; font-weight: 600; overflow-wrap: anywhere; }
+.lift-today .link-btn { display: block; margin-top: 6px; }

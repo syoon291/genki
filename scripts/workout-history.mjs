@@ -21,20 +21,12 @@
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { parseReps, BY_ID, EX, LB_PER_KG, HISTORY_KIND } from "../workouts.js";
+import { parseReps, BY_ID, EX, LB_PER_KG, HISTORY_KIND, slugText, exerciseSlug } from "../workouts.js";
 
-const slug = (s) => String(s).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "exercise";
-// FNV-1a of the name, base 36: the same name always gets the same id, so a re-run
-// matches what genki already has.
-const hash = (s) => { let h = 0x811c9dc5; for (const c of String(s).normalize("NFC")) { h ^= c.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(36).padStart(7, "0"); };
-// A name with letters a slug drops (Korean, Japanese, Cyrillic...) keeps its slug
-// of the Latin part, plus a hash of the whole name: "벤치" and "스쿼트" no longer
-// both become x-exercise. Latin names keep the ids they had.
-const nameSlug = (name) => {
-  const base = slug(name);
-  const lost = /[\p{L}\p{N}]/u.test(String(name).normalize("NFKD").replace(/[\p{M}a-z0-9]/giu, ""));
-  return lost ? `${base === "exercise" ? "ex" : base.slice(0, 50).replace(/-$/, "")}-${hash(name)}` : base;
-};
+// Ids for the owner's own exercises: the app makes them the same way when an
+// exercise is named on the spot (exerciseSlug in workouts.js).
+const slug = slugText;
+const nameSlug = exerciseSlug;
 // Rep text with a second number ("3x10", "8-10", "12/10"): sets x reps, a range,
 // or two sides? The converter does not guess; such sets are left out and listed.
 const unclear = (raw) => /\d\s*[x×*/\-–]\s*\d/i.test(String(raw ?? "").normalize("NFKC"));
