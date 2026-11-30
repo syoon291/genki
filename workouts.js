@@ -670,6 +670,19 @@ export function logRecord(key, sets, existing = null, now = Date.now()) {
 // Exercise ids in the order they were first logged.
 export const exerciseOrder = (sets) => [...new Set(sets.map((x) => x.exId))];
 
+// The day log's cards: exercises in the order first logged, then the ones on
+// screen with no set yet (just added, or whose last set was deleted), in the
+// order they appeared.
+export const logCardOrder = (sets, pending = []) => [...new Set([...exerciseOrder(sets), ...pending])];
+
+// Deleting set `i` of a day's sets: the exercise whose card would be left with
+// no sets (so it stays on screen, empty), or null when it keeps others.
+export function emptiedBy(sets, i) {
+  const x = sets[i];
+  if (!x) return null;
+  return sets.some((y, j) => j !== i && y.exId === x.exId) ? null : x.exId;
+}
+
 // Sessions grouped by local day, newest first: { key, sessions, sets (count), exIds }.
 export function groupDays(sessions) {
   const by = new Map();
