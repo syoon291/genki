@@ -174,3 +174,15 @@ test("fromLiftlog rebuilds the plan so no markup or junk number reaches the page
   assert.deepEqual(d.form, { goal: "hypertrophy", days: 2, equip: "gym", level: "intermediate" });
   assert.doesNotThrow(() => L.generatePlan(d.form));
 });
+
+test("cleanSetInput reads full-width digits and comma decimals in every set box", () => {
+  assert.equal(L.cleanSetInput("w", "８０"), "80");
+  assert.equal(L.cleanSetInput("w", "７２，５"), "72.5");
+  assert.equal(L.cleanSetInput("w", "72,5.3kg"), "72.53");
+  assert.equal(L.cleanSetInput("reps", "１０＋"), "10+");
+  assert.equal(L.cleanSetInput("reps", "８ｄ６"), "8d6");
+  assert.ok(L.parseReps(L.cleanSetInput("reps", "１０")));
+  assert.equal(L.cleanSetInput("rir", "２"), "2");
+  assert.equal(L.cleanSetInput("rir", "2a"), "2");
+  assert.equal(L.cleanSetInput("w", ""), "");
+});

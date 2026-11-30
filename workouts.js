@@ -445,6 +445,16 @@ function oneSide(s) {
   return out;
 }
 
+// What a set's box keeps as the owner types: "w" (weight), "reps" (rep notation) or a whole number (RIR).
+// Full-width digits and signs from a Japanese or Chinese keyboard become ASCII first (NFKC), and a
+// comma-decimal keyboard's "72,5" reads as 72.5 (weight keeps the first point only).
+export function cleanSetInput(field, value) {
+  const s = String(value ?? "").normalize("NFKC");
+  if (field === "w") return s.replace(/,/g, ".").replace(/[^0-9.]/g, "").replace(/^([^.]*\.)(.*)$/, (_, a, b) => a + b.replace(/\./g, ""));
+  if (field === "reps") return s.replace(/,/g, ".").replace(/[^0-9.+:dDhHlLrR ]/g, "");
+  return s.replace(/[^0-9]/g, "");
+}
+
 // Leftover text that may be a note: it starts with a letter and is not "x10" (sets x reps).
 const wordy = (rest) => /^\p{L}/u.test(rest) && !/^[x×]\s*\d/i.test(rest);
 

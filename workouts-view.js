@@ -583,10 +583,7 @@ export async function handleLiftInput(ev) {
   if (!S) return;
   if (t.dataset.f && S.draft && ev.type === "input") {
     const e = S.draft.entries[+t.closest("[data-entry]").dataset.entry];
-    // A comma-decimal keyboard types "72,5": read the comma as the decimal point, keep the first one only.
-    const clean = t.dataset.f === "w"
-      ? t.value.replace(/,/g, ".").replace(/[^0-9.]/g, "").replace(/^([^.]*\.)(.*)$/, (_, a, b) => a + b.replace(/\./g, ""))
-      : t.dataset.f === "reps" ? t.value.replace(/,/g, ".").replace(/[^0-9.+:dDhHlLrR ]/g, "") : t.value.replace(/[^0-9]/g, "");
+    const clean = L.cleanSetInput(t.dataset.f, t.value);
     if (clean !== t.value) t.value = clean;
     e.sets[+t.closest("[data-set]").dataset.set][t.dataset.f] = clean;
     if (t.dataset.f === "reps") { if (repsBad(clean)) t.setAttribute("aria-invalid", "true"); else t.removeAttribute("aria-invalid"); }
