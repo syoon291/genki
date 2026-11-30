@@ -1,0 +1,1 @@
+{"date":"2026-11-30","project":"genki","summary":"The weight, reps and RIR boxes NFKC-normalize before filtering (new cleanSetInput), so full-width digits from a Japanese keyboard are kept instead of stripped; docs gain the note sweep's staged passages on barcode guards, the sync token scope and Liftlog demo data.","pr":26}

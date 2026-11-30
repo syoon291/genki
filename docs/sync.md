@@ -14,7 +14,7 @@ genki can keep a copy of its data in the owner's **private** GitHub repo `syoon2
 
 ## The token
 
-The owner pastes a fine-grained GitHub token (repository access: genki-data only; permission: Contents read and write) into the Sync section of the Data & backup sheet. Classic `ghp_` tokens are refused, since they cannot be limited to one repo.
+The owner pastes a fine-grained GitHub token (repository access: genki-data only; permission: Contents read and write) into the Sync section of the Data & backup sheet. Classic `ghp_` tokens are refused, since they cannot be limited to one repo. The API cannot show whether a fine-grained token also reaches other repos, so the sheet's hint to limit it to genki-data is the only guard against that.
 
 - It is stored only in the device-only IndexedDB database `genki-device` (see [data-flow.md](data-flow.md#device-only-store)), never in the `genki` database, so it is never in a backup, an export or the synced file, and an import or restore never overwrites it.
 - It is sent only in the `Authorization` header of requests to `api.github.com`; never in a URL, a message, a log or a commit message.
