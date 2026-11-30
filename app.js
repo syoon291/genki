@@ -1,6 +1,6 @@
 // genki app shell: four tabs (Today / Nutrition / Workouts / Progress) rendered into
 // (Today: the nutrition tiles, the coach cards from coach-view.js, the weight card from weight-view.js and the
-// next-workout card from workouts-view.js; Progress: the week views from progress-view.js)
+// workout card from workouts-view.js; Progress: the week views from progress-view.js)
 // <main id="view">, and the Data & backup sheet (JSON export/import, and the
 // Account section from account-view.js, and the Sync section from sync-view.js).
 // The tab is kept in the URL hash so a reload stays where you were.
@@ -16,7 +16,7 @@ import { dayKey } from "./nutrition.js";
 import { progressView, handleProgressClick, setProgressRerender } from "./progress-view.js";
 import { handleScanClick, setScanRerender } from "./scans-view.js";
 import { fastingCard, dayTrackersCard, handleTrackerClick, setTrackerRerender, initFastClock } from "./trackers-view.js";
-import { workoutsView, nextWorkoutCard, handleLiftClick, handleLiftInput, setLiftRerender, initRestTimer } from "./workouts-view.js";
+import { workoutsView, todayWorkoutCard, handleLiftClick, handleLiftInput, handleLiftSubmit, setLiftRerender, initRestTimer, showPlans, showLog } from "./workouts-view.js";
 import { coachCards, handleCoachClick, setCoachRerender } from "./coach-view.js";
 import { initContrast, setContrast, contrastSection } from "./contrast.js";
 import { accountsOn, accountSection, handleAccountAct, handleAccountSubmit, setAccountHooks, clearAccountNote, accountAutoSync, accountErrorNotice, hideAccountNotice, acceptSignInLink, isSignInHash } from "./account-view.js";
@@ -57,7 +57,7 @@ const RENDER = {
     ${storeError ? "" : await fastingCard()}
     ${storeError ? "" : await dayTrackersCard()}
     ${storeError ? "" : await weightCard()}
-    ${storeError ? "" : await nextWorkoutCard()}`,
+    ${storeError ? "" : await todayWorkoutCard()}`,
   nutrition: () => (storeError ? `<h2>Nutrition</h2>` : nutritionView()),
   workouts: () => (storeError ? `<h2>Workouts</h2>` : workoutsView()),
   progress: () => (storeError ? `<h2>Progress</h2>` : progressView()),
@@ -118,10 +118,17 @@ view.addEventListener("click", (e) => {
 });
 // Typing in the workout set rows and picking from its selects.
 for (const type of ["input", "change"]) view.addEventListener(type, (e) => { handleLiftInput(e).catch((err) => alert(`That did not work: ${err.message}`)); });
+// The workout day log's entry rows (Add, or Enter in the reps box).
+view.addEventListener("submit", (e) => {
+  if (!e.target.matches("[data-lift-form]")) return;
+  e.preventDefault();
+  handleLiftSubmit(e.target).catch((err) => alert(`That did not work: ${err.message}`));
+});
 
 document.querySelector(".tabs").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-tab]");
   if (!b) return;
+  if (b.dataset.tab === "workouts") showLog(); // the tab opens on the day log
   if (location.hash !== `#${b.dataset.tab}`) location.hash = b.dataset.tab;
   else render();
   window.scrollTo(0, 0);
@@ -163,6 +170,7 @@ async function renderSheet(message = "", tone = "") {
     <p class="hint">Importing merges the backup into what is stored here: records from both are kept, and where both have the same one, the newer edit wins. Nothing is replaced.</p>
     <div class="stack">
       <button type="button" class="btn ghost" data-act="mfp">Import MyFitnessPal…</button>
+      <button type="button" class="btn ghost" data-act="lift-plans">Workout plans &amp; programs</button>
     </div>
     <p class="hint">Pick the CSV files from a MyFitnessPal export (Nutrition-Summary, Measurement-Summary, Exercise-Summary). Each day's meals go into the food log, meals you had more than once become my foods, weights fill days with no weigh-in, and exercise calories and steps fill days with no exercise logged. Nothing already here is replaced.</p>
     <p class="msg ${tone}" role="status">${esc(message)}</p>
@@ -292,6 +300,14 @@ sheet.addEventListener("click", async (e) => {
   }
   if (act === "import") fileInput.click();
   if (act === "mfp") pickMfp();
+  if (act === "lift-plans") {
+    // Plans are optional and kept off the Workouts tab's front: they live here and behind its bottom row.
+    dialog.close();
+    showPlans();
+    if (location.hash !== "#workouts") location.hash = "workouts"; else render();
+    window.scrollTo(0, 0);
+    return;
+  }
   if (act === "contrast") {
     const v = e.target.closest("[data-act]").dataset.v;
     setContrast(v);

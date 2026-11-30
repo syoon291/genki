@@ -1,15 +1,18 @@
-// The Workouts tab (ported from Liftlog): Train (start a plan day, log sets
-// pre-filled from last time, rest timer), Progress (strength trend, PRs,
-// sets per muscle, weekly volume, consistency, history) and Plan (build a plan
-// from a template, units, CSV export, Liftlog import). Also the Today tab's
-// "Next workout" card. The maths lives in workouts.js.
+// The Workouts tab. It opens on the day log (free-form, like the food log): a
+// day at a time with ‹ › navigation, a card per exercise with its sets, "+ Add
+// exercise" (most used first, or a new name), and earlier days in one line each.
+// Behind quiet rows at the bottom: Progress & records (strength trend, PRs, sets
+// per muscle, weekly volume, consistency, history), Units, export & import, and
+// Plans & programs (ported from Liftlog: Train a plan day with the rest timer,
+// and the plan builder with its volume check). Also the Today tab's workout
+// card. The maths lives in workouts.js.
 //
-// State: finished sessions in the `workouts` store, the owner's own exercises
-// (from an imported history) in `exercises`; the plan, the rotation position,
-// the session in progress, the unit and the plan form in `meta`.
+// State: sessions in the `workouts` store (a day log is one record per day, id
+// "d-YYYY-MM-DD"), the owner's own exercises in `exercises`; the plan, the
+// rotation position, the session in progress, the unit and the plan form in `meta`.
 import * as db from "./db.js";
 import * as L from "./workouts.js";
-import { esc, int, announce } from "./ui.js";
+import { esc, int, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn } from "./ui.js";
 
 let rerender = () => {};
 export function setLiftRerender(fn) { rerender = fn; }
@@ -19,7 +22,10 @@ const DEFAULT_FORM = { goal: "hypertrophy", days: 3, equip: "gym", level: "inter
 const DAY = L.DAY;
 
 let S = null;          // state as of the last render
-let sub = null;        // "train" | "progress" | "plan"; resets on reload
+let sub = "log";       // "log" | "progress" | "settings" | "train" | "plan"; resets on reload
+let day = L.localDayKey(); // the day the log shows (YYYY-MM-DD, local); resets to today on reload
+const pending = {};    // day -> exercise ids added to the log with no set yet (not stored)
+let earlierShown = 10; // how many earlier days the log lists
 let lastSaved = null;  // summary card after finishing a session
 let note = null;       // { text, tone } for the Plan tab's status line, shown once
 
@@ -49,17 +55,141 @@ function toggles(act, value, opts, label, extra = "") {
 
 // ---------- the tab ----------
 
+const SUBS = ["log", "progress", "settings", "train", "plan"];
+const TITLES = { progress: "Progress & records", settings: "Units, export & import", train: "Plans & programs", plan: "Plans & programs" };
+
 export async function workoutsView() {
   await load();
-  if (!sub) sub = S.plan ? "train" : "plan";
-  const body = { train: viewTrain, progress: viewProgress, plan: viewPlan }[sub]();
+  if (!SUBS.includes(sub)) sub = "log";
+  let html;
+  if (sub === "log") html = viewLog();
+  else {
+    const body = { progress: viewProgress, settings: viewSettings, train: viewTrain, plan: viewPlan }[sub]();
+    html = `<div class="lift">
+      <button type="button" class="link-btn lift-back" data-act="lift-sub" data-val="log"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Workout log</button>
+      <h2>${TITLES[sub]}</h2>
+      ${sub === "train" || sub === "plan" ? toggles("lift-sub", sub, [["train", "Train"], ["plan", "Plan"]], "Plans and programs") : ""}
+      ${liftlogOffer()}
+      ${body}
+    </div>`;
+  }
   note = null;
-  return `<div class="lift">
-    <h2>Workouts</h2>
-    <p class="sub">Your plan, your sets, your records.</p>
-    ${toggles("lift-sub", sub, [["train", "Train"], ["progress", "Progress"], ["plan", "Plan"]], "Workouts section")}
+  return html;
+}
+
+// Opens the tab on Plans & programs (the Data & backup sheet's link).
+export function showPlans() { sub = S?.plan ? "train" : "plan"; }
+// The Workouts tab button: back to the day log.
+export function showLog() { sub = "log"; }
+
+// ---------- the day log ----------
+
+function dayTitle(key) {
+  const today = L.localDayKey();
+  if (key === today) return "Today";
+  if (key === L.shiftDayKey(today, -1)) return "Yesterday";
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+}
+
+const logRec = () => S.sessions.find((s) => s.id === L.logId(day)) || null;
+const shownW = (kg) => L.fmtLoad(kg, S.unit);
+// One set for a list: "60 kg × 8", "BW × 10", "12 reps" (no weight).
+function setText(x) {
+  if (x.bw) return `BW${x.w ? ` + ${shownW(x.w)} ${u()}` : ""} × ${L.formatReps({ ...x, drop: false })}${x.drop ? " (drop)" : ""}`;
+  const reps = L.formatReps({ ...x, drop: false });
+  return `${x.w > 0 ? `${shownW(x.w)} ${u()} × ${reps}` : `${reps} reps`}${x.drop ? " (drop)" : ""}`;
+}
+
+function viewLog() {
+  const today = L.localDayKey();
+  if (day > today) day = today;
+  const rec = logRec();
+  const sets = rec ? rec.sets : [];
+  const others = S.sessions.filter((s) => s.id !== L.logId(day) && L.sessionDay(s) === day && s.sets.length);
+  const order = L.exerciseOrder(sets);
+  for (const id of pending[day] || []) if (!order.includes(id)) order.push(id);
+  const allSets = [...sets, ...others.flatMap((s) => s.sets)];
+  const nEx = new Set(allSets.map((x) => x.exId)).size;
+  const vol = allSets.reduce((a, x) => a + L.setLoad(x), 0);
+  const summary = allSets.length ? `<div class="card summary lift-sum">
+      <div class="sum-row">
+        <div><span class="stat-label">Sets</span><span class="sum-big">${allSets.length}</span><span class="muted"> · ${plural(nEx, "exercise")}</span></div>
+        <div class="right"><span class="stat-label">Moved</span><span class="sum-big">${fmtBig(vol)}</span><span class="muted"> ${u()}</span></div>
+      </div>
+    </div>` : "";
+  const earlier = L.groupDays(S.sessions).filter((d) => d.key < day);
+  return `<div class="lift lift-log">
+    <div class="title-row">
+      <h2>Workouts</h2>
+      <div class="day-nav">
+        <button type="button" class="icon-btn" data-act="lift-prev" aria-label="Previous day"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <button type="button" class="day-label" data-act="lift-today" ${day === today ? "disabled" : ""} aria-label="${esc(dayTitle(day))}${day === today ? "" : ", go to today"}">${esc(dayTitle(day))}</button>
+        <button type="button" class="icon-btn" data-act="lift-next" aria-label="Next day" ${day >= today ? "disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      </div>
+    </div>
     ${liftlogOffer()}
-    ${body}
+    ${S.draft ? `<div class="card lift-draft"><div class="sum-row"><span><strong>${esc(S.draft.day)}</strong> <span class="hint">plan session in progress</span></span><button type="button" class="link-btn" data-act="lift-sub" data-val="train">Continue</button></div></div>` : ""}
+    ${summary}
+    ${order.map((id) => logCard(id, sets)).join("")}
+    ${others.map(otherCard).join("")}
+    <button type="button" class="add-btn lift-add-ex" data-act="lift-pick">+ Add exercise</button>
+    ${!allSets.length && !order.length ? `<p class="hint lift-empty">${day === today ? "Nothing logged today yet." : "Nothing logged on this day."} Add an exercise, then its sets: reps, and the weight if there is one.</p>` : ""}
+    ${earlier.length ? `<h3>Earlier</h3>
+    <ul class="entries lift-days">${earlier.slice(0, earlierShown).map((d) => `<li><button type="button" class="entry" data-act="lift-day" data-day="${esc(d.key)}">
+      <span class="entry-name"><strong>${esc(dayTitle(d.key))}</strong><span class="hint">${esc(L.daySummary(d, S.names))}</span></span>
+    </button></li>`).join("")}</ul>
+    ${earlier.length > earlierShown ? `<button type="button" class="link-btn" data-act="lift-more-days">Show more days</button>` : ""}` : ""}
+    <ul class="entries lift-more">
+      ${moreRow("progress", "Progress & records", "Strength trend, PRs, weekly volume, history")}
+      ${moreRow("settings", "Units, export & import", `Weights in ${u()} · CSV, Liftlog, workout history`)}
+      ${moreRow("plans", "Plans & programs", S.plan ? `Your plan: ${S.plan.split}` : "Plan generator, Train, volume check")}
+    </ul>
+  </div>`;
+}
+
+function moreRow(val, label, hint) {
+  return `<li><button type="button" class="entry" data-act="lift-sub" data-val="${val}">
+    <span class="entry-name"><span>${esc(label)}</span><span class="hint">${esc(hint)}</span></span>
+    <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+  </button></li>`;
+}
+
+// One exercise of the day log: its sets (tap one to change or delete it), the
+// entry row (weight, reps or "3x10 @ 135") and "Add set" (same as the last one).
+function logCard(exId, daySets) {
+  const name = exName(exId);
+  const mine = daySets.map((x, i) => ({ x, i })).filter((r) => r.x.exId === exId);
+  const before = L.history(S.sessions.filter((s) => L.sessionDay(s) < day), exId);
+  const last = before[before.length - 1];
+  const lastSet = mine.length ? mine[mine.length - 1].x : last ? last.sets[last.sets.length - 1] : null;
+  const wVal = lastSet && lastSet.w > 0 && !lastSet.bw ? shownW(lastSet.w) : "";
+  const fid = `lift-f-${esc(exId)}`;
+  return `<section class="card lift-ex lift-log-ex" data-ex="${esc(exId)}">
+    <div class="lift-ex-head"><div><h3 class="lift-ex-name">${esc(name)}</h3>${last ? `<span class="hint">Last (${esc(date(last.date))}): ${last.sets.map((x) => esc(L.fmtSet(x, u(), L.BY_ID[exId]))).join(", ")}</span>` : ""}</div></div>
+    ${mine.length ? `<ol class="lift-log-sets">${mine.map((r, n) => `<li><button type="button" class="lift-log-set" data-act="lift-set-edit" data-i="${r.i}" aria-label="Set ${n + 1}: ${esc(setText(r.x))}. Change or delete">
+      <span class="n">${n + 1}</span><span>${esc(setText(r.x))}</span>
+    </button></li>`).join("")}</ol>` : ""}
+    <form class="lift-entry" data-lift-form="${esc(exId)}" novalidate>
+      <label class="lift-in"><span>${u()}</span><input name="w" inputmode="decimal" autocomplete="off" value="${esc(wVal)}" placeholder="—" aria-label="${esc(name)} weight (${u()})"></label>
+      <label class="lift-in reps"><span>Reps</span><input name="reps" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="${lastSet ? esc(L.formatReps({ ...lastSet, drop: false })) : "10"} or 3x10" aria-label="${esc(name)} reps" aria-describedby="${fid}"></label>
+      <button type="submit" class="btn lift-add">Add</button>
+    </form>
+    <p class="hint lift-notation" id="${fid}">One set (8, 7.4H) or several: 3x10, 3x10 @ 135.</p>
+    <div class="lift-row">
+      ${mine.length ? `<button type="button" class="link-btn" data-act="lift-same" data-ex="${esc(exId)}">+ Add set (${esc(setText(mine[mine.length - 1].x))})</button>` : "<span></span>"}
+      <button type="button" class="link-btn muted" data-act="lift-remove-ex" data-ex="${esc(exId)}">Remove</button>
+    </div>
+  </section>`;
+}
+
+// A plan, Liftlog or history session on the shown day: read-only here (delete it
+// under Progress & records > History).
+function otherCard(s) {
+  const label = s.source === "history" ? "imported history" : s.source === "liftlog" ? "from Liftlog" : "plan session";
+  return `<div class="card lift-other">
+    <p><strong>${esc(s.day)}</strong> <span class="hint">${label}</span></p>
+    <ul class="lift-list">${L.exerciseOrder(s.sets).map((id) => `<li><strong>${esc(exName(id))}</strong>: ${s.sets.filter((x) => x.exId === id).map((x) => esc(L.fmtSet(x, u(), L.BY_ID[id]))).join(", ")}</li>`).join("")}</ul>
   </div>`;
 }
 
@@ -372,7 +502,6 @@ function viewPlan() {
   const planned = L.plannedSets(shown);
   const under = L.MUSCLES.filter((m) => planned[m] < 10 && m !== "core");
   const over = L.MUSCLES.filter((m) => planned[m] > 20);
-  const n = S.sessions.length;
   return `
     <div class="card form lift-form">
       <p class="muted small">Pick your goal and schedule. The split, exercises, sets, rep ranges and rest times follow from it.</p>
@@ -396,8 +525,14 @@ function viewPlan() {
       <p class="small lift-note">${!under.length && !over.length ? "Every muscle lands in the 10-20 range." : `${under.length ? `Under 10 sets: <strong>${under.join(", ")}</strong>. Fine for maintenance; add a set or two where you want growth. ` : ""}${over.length ? `Over 20 sets: <strong>${over.join(", ")}</strong>. Watch recovery.` : ""}`}</p>
     </div>
 
-    <h3>Settings and data</h3>
-    <div class="card form">
+    <p class="hint">Weight unit, CSV export and imports: Workout log › Units, export &amp; import.</p>`;
+}
+
+// ---------- Units, export & import ----------
+
+function viewSettings() {
+  const n = S.sessions.length;
+  return `<div class="card form">
       <div class="field"><span>Weight unit</span>${toggles("lift-unit", S.unit, [["kg", "Kilograms"], ["lb", "Pounds"]], "Weight unit")}</div>
       <p class="hint">Stored in kg, shown in your unit. Switching never changes your data.</p>
       <div class="foot-actions tight">
@@ -414,9 +549,11 @@ function viewPlan() {
 
 // ---------- Today card ----------
 
-export async function nextWorkoutCard() {
+// Today's workouts in one line and a way to the log. A plan session in progress
+// keeps its Continue card; with a plan, its next day is a small link, never the
+// main action (owner decision 2026-12-01: free-form logging first, plans optional).
+export async function todayWorkoutCard() {
   await load();
-  if (!S.plan) return `<h3>Next workout</h3><div class="card empty"><p>No plan picked yet.</p><a class="btn ghost" href="#workouts">Go to Workouts</a></div>`;
   if (S.draft) {
     const d = S.draft;
     const done = d.entries.reduce((a, e) => a + e.sets.filter((x) => x.done).length, 0);
@@ -425,13 +562,16 @@ export async function nextWorkoutCard() {
       <div class="sum-row"><strong class="lift-day">${esc(d.day)}</strong><span class="hint">${done}/${total} sets</span></div>
       <a class="btn" href="#workouts" data-act="lift-goto-train">Continue</a></div>`;
   }
-  const i = S.next < S.plan.schedule.length ? S.next : 0;
-  const day = S.plan.schedule[i];
-  const last = [...S.sessions].sort((a, b) => new Date(b.date) - new Date(a.date))[0];
-  return `<h3>Next workout</h3><div class="card lift-today">
-    <div class="sum-row"><strong class="lift-day">${esc(day.name)}</strong><span class="hint">${plural(day.slots.length, "exercise")} · about ${Math.round(L.estMinutes(day))} min</span></div>
-    <p class="hint">${day.slots.slice(0, 4).map((s) => esc(exName(s.exId))).join(", ")}${day.slots.length > 4 ? "…" : ""}${last ? `<br>Last session: ${esc(last.day)}, ${esc(date(last.date))}` : ""}</p>
-    <button type="button" class="btn" data-act="lift-start" data-day="${i}">Start ${esc(day.name)}</button></div>`;
+  const today = L.groupDays(S.sessions).find((d) => d.key === L.localDayKey());
+  let next = "";
+  if (S.plan) {
+    const i = S.next < S.plan.schedule.length ? S.next : 0;
+    next = `<button type="button" class="link-btn" data-act="lift-start" data-day="${i}">Start ${esc(S.plan.schedule[i].name)} from your plan</button>`;
+  }
+  return `<h3>Workouts</h3><div class="card lift-today">
+    <p class="lift-today-line">${today ? esc(L.daySummary(today, S.names)) : "Nothing logged today yet."}</p>
+    <a class="btn ghost" href="#workouts" data-act="lift-goto-log">${today ? "Open today's log" : "Log a workout"}</a>
+    ${next}</div>`;
 }
 
 // ---------- rest timer (fixed bar above the tabs, outside the view) ----------
@@ -507,13 +647,190 @@ function msg(text, tone = "") {
   if (m) { m.textContent = text; m.className = `msg ${tone}`; }
 }
 
+// ---------- day log writes ----------
+// Every change to a day goes through saveDay: one put of the day's record, or a
+// delete (leaving its tombstone) once its last set is gone, so sync merges it
+// like any record. Changes run one after another, each reading the stored record
+// fresh, so a quick second tap builds on the first.
+let chain = Promise.resolve();
+function queue(fn) { const p = chain.then(fn); chain = p.catch(() => {}); return p; }
+
+async function saveDay(key, sets, existing) {
+  if (sets.length) await db.put("workouts", L.logRecord(key, sets, existing));
+  else if (existing) await db.del("workouts", L.logId(key));
+}
+
+const daySetCount = async (key) => (await db.getAll("workouts")).filter((s) => L.sessionDay(s) === key).reduce((a, s) => a + s.sets.length, 0);
+
+function focusEntry(exId) {
+  const el = document.querySelector(`[data-lift-form="${CSS.escape(exId)}"] input[name="reps"]`);
+  if (el) el.focus();
+}
+
+// Adds sets to `exId` on the shown day and says so.
+async function addSets(exId, make) {
+  const key = day;
+  const res = await queue(async () => {
+    const rec = await db.get("workouts", L.logId(key));
+    const sets = rec ? [...rec.sets] : [];
+    const added = make(sets);
+    if (!added.length) return null;
+    sets.push(...added);
+    await saveDay(key, sets, rec);
+    return added;
+  });
+  if (!res) return;
+  await rerender();
+  focusEntry(exId);
+  announce(L.logAddedMessage({ name: exName(exId), added: res.length, set: res[0], unit: S.unit, total: await daySetCount(key) }));
+}
+
+// The entry row's Add (or Enter): one set, or several from "3x10 @ 135".
+export async function handleLiftSubmit(form) {
+  if (!S) await load();
+  const exId = form.dataset.liftForm;
+  const reps = form.elements.reps, w = form.elements.w;
+  const entry = L.parseSetEntry(reps.value);
+  if (!entry) { reps.setAttribute("aria-invalid", "true"); reps.focus(); return; }
+  await addSets(exId, (sets) => L.entrySets(exId, entry, w.value, S.unit, sets.some((x) => x.exId === exId)));
+}
+
+// The add-exercise sheet: most used first, a search, and "Add '<name>'" for a new one.
+function openPicker() {
+  const list = (q) => {
+    const clean = L.cleanExerciseName(q);
+    const known = clean && L.findExercise(clean, S.names);
+    const items = L.pickerList(S.sessions, S.names, q).slice(0, 80);
+    const fresh = clean && !known ? `<li><button type="button" class="result lift-new" data-act="new"><span class="entry-name"><strong>Add “${esc(clean)}”</strong><span class="hint">A new exercise of your own</span></span></button></li>` : "";
+    const rows = items.map((e) => `<li><button type="button" class="result" data-act="pick" data-id="${esc(e.id)}"><span class="entry-name">${esc(e.name)}</span>${e.n ? `<span class="hint">${plural(e.n, "time")}</span>` : ""}</button></li>`).join("");
+    return fresh + rows || `<li class="lift-none hint">No match.</li>`;
+  };
+  const choose = async (id) => {
+    (pending[day] ||= []).includes(id) || pending[day].push(id);
+    await rerender();
+    closePanel();
+    setTimeout(() => focusEntry(id), 0);
+  };
+  const pickNew = async () => {
+    const name = L.cleanExerciseName(panelEl().querySelector("#lift-q").value);
+    if (!name) return;
+    let id = L.findExercise(name, S.names);
+    if (!id) {
+      id = L.ownerExerciseId(name, S.names);
+      // Same id scheme as an imported history's exercises ("x-<slug>"), written like any record.
+      await db.put("exercises", { id, name });
+      S.names[id] = name;
+    }
+    await choose(id);
+  };
+  openPanel(`<div class="sheet-head"><h2 id="panel-title">Add exercise</h2>${closeBtn}</div>
+    <form class="lift-pick-form" novalidate>
+      <input type="search" class="search" id="lift-q" placeholder="Search, or type a new name" aria-label="Search exercises, or type a new name" autocomplete="off" enterkeyhint="go" autofocus>
+    </form>
+    <p class="hint">Your most used exercises first.</p>
+    <ul class="entries lift-pick" id="lift-pick">${list("")}</ul>`, {
+    input: (e) => { if (e.target.id === "lift-q") panelEl().querySelector("#lift-pick").innerHTML = list(e.target.value); },
+    click: async (act, el) => {
+      if (act === "pick") await choose(el.dataset.id);
+      else if (act === "new") await pickNew();
+    },
+    // Enter picks the typed name: the exercise with that name, else a new one, else the first match.
+    submit: async () => {
+      const q = panelEl().querySelector("#lift-q").value;
+      if (!L.cleanExerciseName(q)) return;
+      const known = L.findExercise(q, S.names);
+      if (known) return choose(known);
+      const first = L.pickerList(S.sessions, S.names, q)[0];
+      return first ? choose(first.id) : pickNew();
+    },
+  });
+}
+
+// Change or delete one set of the shown day's log.
+function openSetEdit(i) {
+  const key = day;
+  const x = logRec()?.sets[i];
+  if (!x) return;
+  const name = exName(x.exId);
+  openPanel(`<div class="sheet-head"><h2 id="panel-title">${esc(name)}</h2>${closeBtn}</div>
+    <form class="form lift-edit" novalidate>
+      <div class="grid2">
+        <label class="field"><span>Weight (${u()})</span><input name="w" inputmode="decimal" autocomplete="off" value="${x.w > 0 ? esc(shownW(x.w)) : ""}"></label>
+        <label class="field"><span>Reps</span><input name="reps" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" value="${esc(L.formatReps(x))}"></label>
+      </div>
+      <p class="hint">Reps in rep notation: 8, 7.4H (hard), 10R:7L, d6 (drop set).</p>
+      <p class="msg" id="lift-edit-msg" role="status"></p>
+      <button type="submit" class="btn">Save</button>
+      <button type="button" class="btn danger" data-act="del">Delete set</button>
+    </form>`, {
+    click: async (act) => {
+      if (act !== "del") return;
+      await queue(async () => {
+        const rec = await db.get("workouts", L.logId(key));
+        if (!rec || rec.sets[i]?.exId !== x.exId) return;
+        await saveDay(key, rec.sets.filter((_, j) => j !== i), rec);
+      });
+      await rerender();
+      closePanel();
+      announce(`${name}: set deleted. ${plural(await daySetCount(key), "set")} on this day.`);
+    },
+    submit: async (form) => {
+      const p = L.parseReps(form.elements.reps.value);
+      if (!p) { panelEl().querySelector("#lift-edit-msg").textContent = "Reps need a number, in rep notation (8, 7.4H, 10R:7L)."; panelEl().querySelector("#lift-edit-msg").className = "msg bad"; form.elements.reps.focus(); return; }
+      await queue(async () => {
+        const rec = await db.get("workouts", L.logId(key));
+        if (!rec || rec.sets[i]?.exId !== x.exId) return;
+        const first = rec.sets.findIndex((y) => y.exId === x.exId) === i;
+        const [next] = L.entrySets(x.exId, { count: 1, set: p, w: null, unit: null }, form.elements.w.value, S.unit, !first);
+        if (x.bw) next.bw = true;
+        if (x.note) next.note = x.note;
+        const sets = [...rec.sets];
+        sets[i] = next;
+        await saveDay(key, sets, rec);
+      });
+      await rerender();
+      closePanel();
+      announce(`${name}: set saved.`);
+    },
+  });
+}
+
 export async function handleLiftClick(act, el) {
   if (!S) await load();
   const entryEl = el.closest("[data-entry]");
   const e = entryEl && S.draft ? S.draft.entries[+entryEl.dataset.entry] : null;
   switch (act) {
-    case "lift-sub": sub = el.dataset.val; rerender(); toTop(); break;
+    case "lift-sub": if (el.dataset.val === "plans") showPlans(); else sub = el.dataset.val; rerender(); toTop(); break;
     case "lift-goto-train": sub = "train"; break; // the link changes the hash, which renders
+    case "lift-goto-log": sub = "log"; day = L.localDayKey(); break;
+    case "lift-prev": day = L.shiftDayKey(day, -1); rerender(); break;
+    case "lift-next": if (day < L.localDayKey()) { day = L.shiftDayKey(day, 1); rerender(); } break;
+    case "lift-today": day = L.localDayKey(); rerender(); break;
+    case "lift-day": day = el.dataset.day; rerender(); toTop(); break;
+    case "lift-more-days": earlierShown += 20; rerender(); break;
+    case "lift-pick": openPicker(); break;
+    case "lift-set-edit": openSetEdit(+el.dataset.i); break;
+    case "lift-same": {
+      const exId = el.dataset.ex;
+      await addSets(exId, (sets) => {
+        const last = sets.filter((x) => x.exId === exId).pop();
+        return last ? [{ ...last }] : [];
+      });
+      break;
+    }
+    case "lift-remove-ex": {
+      const exId = el.dataset.ex, key = day;
+      const n = (logRec()?.sets || []).filter((x) => x.exId === exId).length;
+      if (n && !confirm(`Remove ${exName(exId)} and its ${plural(n, "set")} from this day?`)) break;
+      if (pending[key]) pending[key] = pending[key].filter((id) => id !== exId);
+      if (n) await queue(async () => {
+        const rec = await db.get("workouts", L.logId(key));
+        if (rec) await saveDay(key, rec.sets.filter((x) => x.exId !== exId), rec);
+      });
+      await rerender();
+      if (n) announce(`${exName(exId)} removed from this day.`);
+      break;
+    }
     case "lift-form": {
       const k = el.dataset.k, v = el.dataset.val;
       await db.setMeta(META.form, { ...S.form, [k]: k === "days" ? +v : v });
@@ -570,7 +887,7 @@ export async function handleLiftClick(act, el) {
       break;
     }
     case "lift-csv": download(`genki-workouts-${new Date().toISOString().slice(0, 10)}.csv`, L.toCSV(S.sessions, S.unit, S.names), "text/csv"); break;
-    case "lift-liftlog": { const d = liftlogData(); if (d) { await importLiftlog(d); sub = S.plan ? sub : "train"; rerender(); } break; }
+    case "lift-liftlog": { const d = liftlogData(); if (d) { await importLiftlog(d); rerender(); } break; }
     case "lift-liftlog-no": await db.setMeta(META.liftlog, "dismissed"); rerender(); break;
     case "lift-liftlog-file": document.getElementById("lift-file")?.click(); break;
     case "lift-history-file": document.getElementById("lift-history")?.click(); break;
@@ -581,6 +898,12 @@ export async function handleLiftClick(act, el) {
 export async function handleLiftInput(ev) {
   const t = ev.target;
   if (!S) return;
+  if (t.closest("[data-lift-form]")) {
+    if (ev.type !== "input") return;
+    if (t.name === "w") { const clean = L.cleanSetInput("w", t.value); if (clean !== t.value) t.value = clean; }
+    if (t.name === "reps" && (t.value.trim() === "" || L.parseSetEntry(t.value))) t.removeAttribute("aria-invalid");
+    return;
+  }
   if (t.dataset.f && S.draft && ev.type === "input") {
     const e = S.draft.entries[+t.closest("[data-entry]").dataset.entry];
     const clean = L.cleanSetInput(t.dataset.f, t.value);
