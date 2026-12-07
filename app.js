@@ -77,7 +77,11 @@ async function render() {
   const banner = storeError ? `<div class="card warn-card" role="alert"><strong>Storage is unavailable.</strong> <span class="small">${esc(storeError)} Nothing you enter will be saved.</span></div>` : "";
   let html;
   try { html = await RENDER[tab](); }
-  catch (e) { html = `<div class="card warn-card" role="alert"><strong>Something went wrong.</strong> <span class="small">${esc(e.message)}</span></div>`; }
+  catch (e) {
+    const name = `${tab[0].toUpperCase()}${tab.slice(1)}`;
+    html = `<div class="card warn-card" role="alert"><strong>The ${esc(name)} screen could not load.</strong> <span class="small">${esc(e.message)}</span>
+      <p><button type="button" class="btn" data-act="render-retry">Try again</button></p></div>`;
+  }
   if (seq !== renderSeq) return;
   // Keep focus on the same control across the re-render (a day arrow, a toggle).
   const active = view.contains(document.activeElement) ? focusKey(document.activeElement) : null;
@@ -108,6 +112,7 @@ view.addEventListener("click", (e) => {
     hideAccountNotice().then(() => render(), (err) => alert(`That did not work: ${err.message}`));
     return;
   }
+  if (act === "render-retry") { render(); return; }
   if (act === "sync-notice-open") { openSheet("sync").catch((err) => alert(`That did not work: ${err.message}`)); return; }
   if (act === "sync-notice-hide") {
     hideSyncNotice().then(() => render(), (err) => alert(`That did not work: ${err.message}`));
