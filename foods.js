@@ -166,10 +166,18 @@ export function spokenQuery(text) {
   return s.split(" ").map((w) => (w.length > 3 && /oes$/.test(w) ? w.slice(0, -2) : w.length > 3 && /[^su]s$/.test(w) ? w.slice(0, -1) : w)).join(" ").trim();
 }
 
+// Name words that mark a processed or unusual form ("Egg, yolk, dried",
+// "Rice, bran"), and words that mark the everyday one ("raw", "cooked").
+// A query that names the form itself ("dried apricot", "rice flour") is not held back.
+const ODD_FORM = new Set(["dried", "dry", "powder", "powdered", "dehydrated", "bran", "mix", "substitute", "imitation", "infant", "formula", "crude", "flour", "oil", "meatless", "concentrate", "spread", "nuggets", "breaded", "custards", "human", "culled", "feet", "salted", "fermented"]);
+const PLAIN_FORM = new Set(["raw", "fresh", "whole", "cooked", "boiled", "plain", "fluid"]);
+
 // Words of the query must each start a word of the name (any order).
-// Ranked: my foods first, then names that start with the query, then names
-// where the words come early, then shorter (more generic) names. `lists` is an array of food arrays, searched in order.
-export function searchFoods(query, lists, limit = 40) {
+// Ranked: my foods first, then foods logged before (`logged`: a Set of
+// "source:id"), then names that start with the query, everyday forms over
+// dried, powdered or bran ones, names where the words come early, then
+// shorter (more generic) names. `lists` is an array of food arrays, searched in order.
+export function searchFoods(query, lists, limit = 40, logged = null) {
   const words = searchKey(query).split(" ").filter(Boolean);
   if (!words.length) return [];
   const hits = [];
@@ -186,7 +194,15 @@ export function searchFoods(query, lists, limit = 40) {
         if (!nameWords.includes(w)) spread += 5;
       }
       if (!ok) continue;
-      let score = f.source === "my" ? 0 : 1000;
+      let score = f.source === "my" ? 0 : logged?.has(`${f.source}:${f.id}`) ? 500 : 1000;
+      // "Rice, white" over "Rice beans" or "Rice crackers": the name's first
+      // part is the query itself, not a longer thing that starts with it.
+      const head = searchKey(String(f.name).split(",")[0]).split(" ");
+      if (head.length > words.length && words.every((w) => head.includes(w))) score += 40;
+      for (const nw of nameWords) {
+        if (ODD_FORM.has(nw) && !words.includes(nw)) score += 80;
+        else if (PLAIN_FORM.has(nw)) score -= 15;
+      }
       // Query words near the front of the name ("Chicken, breast" over "Chicken, offal, skin, breast").
       score += spread * 6;
       if (!key.startsWith(words[0])) score += 200;

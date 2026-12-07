@@ -7,7 +7,7 @@ import * as db from "./db.js";
 import { ACTIVITY, DEFAULT_DEFICIT, MACRO_LIMITS, DEFAULT_PROTEIN_PER_KG, MAX_DEFICIT, PROTEIN_RANGE, MEALS, profileProblems, targets, projection, dayKey, shiftDay, byMeal, sumEntries, entryNutrients, kgToLb, mealForHour, parseWeeklyCsv, dayTotalsMessage, weekDays, pctOfTargets } from "./nutrition.js";
 import { SOURCES, EXTRAS, extrasOf, fromTableRow, fromMyFood, searchFoods, makeEntry, scaleNutrients, recentLogged, pairedFoods, foodLogKey, servingSizes, itemFromEntry, itemsTotal, mealEntries, recipePerServing, parseMyFoodsFile, planMyFoodsImport } from "./foods.js";
 import { exerciseLine } from "./trackers-view.js";
-import { esc, int, dec1, newId, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn, backBtn, singleFlight } from "./ui.js";
+import { esc, int, dec1, newId, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn, backBtn, singleFlight, offerUndo } from "./ui.js";
 import { openScanner, micBtn, startVoice, stopVoice } from "./scan-view.js";
 import { lookupBarcode } from "./openfoodfacts.js";
 
@@ -56,7 +56,7 @@ export async function todayTiles() {
     if (!t) return `<div class="card stat${small ? " mini" : ""}"><span class="stat-label">${label}</span><span class="stat-value">${int(eatenN)}${unit}</span><span class="hint">eaten today${small ? "" : `. <a href="#nutrition">Set up your profile</a> for a target`}.</span></div>`;
     const left = target - eatenN;
     const over = left < 0;
-    return `<div class="card stat${small ? " mini" : ""}"><span class="stat-label">${label}</span><span class="stat-value${over ? " over-text" : ""}">${int(Math.abs(left))}${unit}</span><span class="hint">${over ? "over" : "left"} of ${int(target)}${unit}</span>${bar(eatenN, target, cls)}</div>`;
+    return `<div class="card stat${small ? " mini" : ""}"><span class="stat-label">${label}</span><span class="stat-value${over ? " over-text" : ""}">${int(Math.abs(left))}${unit}</span><span class="hint">${over ? `over · target ${int(target)}${unit}` : `left of ${int(target)}${unit}`}</span>${bar(eatenN, target, cls)}</div>`;
   };
   return `<div class="grid2">
     ${tile("Calories", eaten.kcal, t?.kcal, "", "")}
@@ -390,7 +390,7 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 // What the add sheet offers before anything is typed, and what search runs over.
 async function loadAddData() {
   const [myFoodsRaw, myMeals, entries, profile] = await Promise.all([db.getAll("myFoods"), db.getAll("myMeals"), db.getAll("entries"), loadProfile()]);
-  return { myFoodsRaw, myFoods: myFoodsRaw.map(fromMyFood), myMeals: myMeals.sort(byRecent), entries, recent: recentLogged(entries, myFoodsRaw), t: targetsFor(profile) };
+  return { myFoodsRaw, myFoods: myFoodsRaw.map(fromMyFood), myMeals: myMeals.sort(byRecent), entries, recent: recentLogged(entries, myFoodsRaw), logged: new Set(entries.map((e) => `${e.source}:${e.ref}`)), t: targetsFor(profile) };
 }
 
 // Nutrients and the share of today's targets they are, for every amount preview.
@@ -471,7 +471,7 @@ function foodFlow(ctx, swap) {
       catch (e) { html += `<p class="hint bad-text">Only your foods are searched: ${esc(e.message)}.</p>`; }
       if (ctx.query.trim() !== q) return; // a newer search is on its way
       const meals = log ? searchFoods(q, [ctx.myMeals.map((m) => ({ id: m.id, name: m.name, source: "my" }))], 10).map((h) => ctx.myMeals.find((m) => m.id === h.id)) : [];
-      const list = searchFoods(q, lists, 40);
+      const list = searchFoods(q, lists, 40, ctx.logged);
       mealHits = new Map(meals.map((m) => [m.id, m]));
       hits = new Map(list.map((f) => [f.id, f]));
       if (meals.length) html += `<h3>My meals</h3><ul class="entries">${meals.map(mealRow).join("")}</ul>`;
@@ -1259,7 +1259,12 @@ async function openEntry(id) {
       panelEl().querySelector("#entry-preview").innerHTML = preview(amount);
     },
     click: async (act) => {
-      if (act === "delete") { await db.del("entries", e.id); closePanel(); rerender(); await announceDay(`Removed ${e.name}.`); }
+      if (act === "delete") {
+        await db.del("entries", e.id);
+        closePanel();
+        rerender();
+        offerUndo(`Removed ${e.name}.`, async () => { await db.put("entries", e); rerender(); await announceDay(`Put back ${e.name}.`); });
+      }
     },
     submit: async (form) => {
       const fd = new FormData(form);

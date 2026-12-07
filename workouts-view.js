@@ -12,7 +12,7 @@
 // rotation position, the session in progress, the unit and the plan form in `meta`.
 import * as db from "./db.js";
 import * as L from "./workouts.js";
-import { esc, int, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn, singleFlight } from "./ui.js";
+import { esc, int, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn, singleFlight, offerUndo } from "./ui.js";
 
 let rerender = () => {};
 export function setLiftRerender(fn) { rerender = fn; }
@@ -741,7 +741,7 @@ function openPicker() {
     <form class="lift-pick-form" novalidate>
       <input type="search" class="search" id="lift-q" placeholder="Search, or type a new name" aria-label="Search exercises, or type a new name" autocomplete="off" enterkeyhint="go" autofocus>
     </form>
-    <p class="hint">Your most used exercises first.</p>
+    ${S.sessions.length ? `<p class="hint">Your most used exercises first.</p>` : ""}
     <ul class="entries lift-pick" id="lift-pick">${list("")}</ul>`, {
     input: (e) => { if (e.target.id === "lift-q") panelEl().querySelector("#lift-pick").innerHTML = list(e.target.value); },
     click: async (act, el) => {
@@ -897,7 +897,21 @@ export async function handleLiftClick(act, el) {
       break;
     }
     case "lift-add-set": { const prev = e.sets[e.sets.length - 1]; e.sets.push({ w: prev ? prev.w : "", reps: "", rir: "", done: false }); await saveDraft(); rerender(); break; }
-    case "lift-remove-set": e.sets.pop(); await saveDraft(); rerender(); break;
+    case "lift-remove-set": {
+      const gone = e.sets.pop(), n = e.sets.length + 1, ei = +entryEl.dataset.entry, started = S.draft.started;
+      await saveDraft();
+      rerender();
+      // A re-render reloads the draft, so find the exercise again by its place.
+      offerUndo(`Removed set ${n} of ${exName(e.exId)}.`, async () => {
+        if (!S) await load();
+        const cur = S.draft?.started === started ? S.draft.entries[ei] : null;
+        if (!cur || cur.exId !== e.exId || cur.sets.length !== n - 1) return;
+        cur.sets.push(gone);
+        await saveDraft();
+        rerender();
+      });
+      break;
+    }
     case "lift-finish": await finish(); break;
     case "lift-discard":
       if (confirm("Discard this session? Nothing from it is saved.")) { S.draft = null; await db.setMeta(META.draft, null); stopTimer(); rerender(); }

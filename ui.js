@@ -24,6 +24,29 @@ export function announce(text) {
   announceTimer = setTimeout(() => { el.textContent = text; }, 150);
 }
 
+// A short bar above the tab bar after a removal: what went, and an Undo
+// button that puts it back. One at a time; a new one replaces the last, and
+// it goes by itself after a few seconds. The message is also spoken.
+let undoTimer = null;
+export function offerUndo(text, undo, ms = 8000) {
+  let bar = document.getElementById("undo-bar");
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "undo-bar";
+    bar.className = "undo-bar";
+    bar.hidden = true;
+    bar.innerHTML = `<span></span><button type="button">Undo</button>`;
+    document.body.append(bar);
+  }
+  const hide = () => { clearTimeout(undoTimer); bar.hidden = true; bar.querySelector("button").onclick = null; };
+  clearTimeout(undoTimer);
+  bar.querySelector("span").textContent = text;
+  bar.querySelector("button").onclick = async () => { hide(); await undo(); };
+  bar.hidden = false;
+  undoTimer = setTimeout(hide, ms);
+  announce(`${text} Undo is available for a few seconds.`);
+}
+
 export function newId() {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }

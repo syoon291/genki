@@ -38,6 +38,8 @@ A view's re-render replaces its HTML, so a change in the view would go unspoken.
 | A set ticked done or undone; a session finished | The exercise, set number, weight × reps and rest; or the session's sets and new PRs (`setMessage`, `sessionSavedMessage` in `workouts.js`) |
 | Sets added to the workout day log (Add, "3x10", Add set); a set or exercise changed or removed | The exercise, sets added, weight × reps and the day's set count (`logAddedMessage` in `workouts.js`); or what was changed |
 
+`offerUndo(text, undo, ms = 8000)` in `ui.js` shows one fixed bar (`#undo-bar`, created on first use, above the tab bar) with the text and an Undo button, and announces the text through the same live region. It is offered after removing a food entry and "Remove last set" in a plan session.
+
 Saving a my meal says its name and how many foods it holds. Status lines inside sheets (`role="status"`) already speak their own messages (import results, form problems), so they are not repeated here.
 
 ## General sheet
