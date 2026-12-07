@@ -66,6 +66,29 @@ test("a whole-word match beats a prefix match", () => {
   assert.deepEqual(searchFoods("egg", [list]).map((f) => f.id), ["e", "n"]);
 });
 
+test("everyday forms rank above dried, powdered or bran ones", () => {
+  const eggs = [
+    ["y", "Egg, yolk, dried", 669, 34, 60, 0.7],
+    ["d", "Egg, whole, dried", 592, 48, 40, 1.1],
+    ["e", "Egg, whole, raw, fresh", 143, 12.6, 9.5, 0.7],
+  ].map((r) => fromTableRow(r, "us"));
+  assert.equal(searchFoods("egg", [eggs])[0].id, "e");
+  const rice = [
+    ["b", "Rice, bran", 316, 13, 21, 50],
+    ["c", "Rice crackers", 416, 8, 4, 80],
+    ["w", "Rice, white, medium-grain, enriched, cooked", 130, 2.4, 0.2, 28.6],
+  ].map((r) => fromTableRow(r, "us"));
+  assert.equal(searchFoods("rice", [rice])[0].id, "w");
+  // Naming the form finds it first.
+  assert.equal(searchFoods("dried egg", [eggs])[0].id, "d");
+});
+
+test("a food logged before ranks above other table foods", () => {
+  const list = [["e", "Egg, whole, raw, fresh", 143, 12.6, 9.5, 0.7], ["f", "Egg, whole, cooked, fried", 196, 13.6, 14.8, 0.8]].map((r) => fromTableRow(r, "us"));
+  assert.equal(searchFoods("egg", [list])[0].id, "e");
+  assert.equal(searchFoods("egg", [list], 40, new Set(["us:f"]))[0].id, "f");
+});
+
 test("an entry stores nutrients per unit and the amount eaten", () => {
   const e = makeEntry(jp[0], jp[0].units[0], 150, { id: "e1", date: "2026-01-15", meal: "lunch", now: new Date("2026-01-15T03:00:00Z") });
   assert.equal(e.unit, "g");
