@@ -48,8 +48,10 @@ function bar(value, target, cls = "") {
 
 // ---------- Today tab tiles ----------
 
-export async function todayTiles() {
-  const [profile, entries] = await Promise.all([loadProfile(), db.getByIndex("entries", "date", dayKey())]);
+export async function todayTiles(data = null) {
+  const [profile, entries] = data
+    ? [data.getMeta("profile", null), data.todayEntries]
+    : await Promise.all([loadProfile(), db.getByIndex("entries", "date", dayKey())]);
   const t = targetsFor(profile);
   const eaten = sumEntries(entries);
   const tile = (label, eatenN, target, unit, cls, small = false) => {

@@ -54,6 +54,7 @@ test("rejects a backup from a newer app version", () => {
 test("rejects missing or malformed stores", () => {
   assert.equal(bad({ app: APP_ID, schema: 1 }).ok, false);
   assert.equal(bad({ app: APP_ID, schema: 1, stores: [] }).ok, false);
+  assert.match(bad({ app: APP_ID, schema: 1, stores: {} }).error, /no data/);
   assert.match(bad({ app: APP_ID, schema: 1, stores: { mystery: [] } }).error, /unknown section "mystery"/);
   assert.match(bad({ app: APP_ID, schema: 1, stores: { meta: {} } }).error, /not a list/);
   assert.match(bad({ app: APP_ID, schema: 1, stores: { meta: [1] } }).error, /bad record/);

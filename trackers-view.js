@@ -44,8 +44,10 @@ function bar(pct, reached) {
 
 // ---------- fasting card ----------
 
-export async function fastingCard() {
-  const [plan, fasts] = await Promise.all([loadPlan(), db.getAll("fasts")]);
+export async function fastingCard(data = null) {
+  const [plan, fasts] = data
+    ? [normalPlan(data.getMeta("fastPlan", null)), data.fasts]
+    : await Promise.all([loadPlan(), db.getAll("fasts")]);
   const now = new Date();
   const run = runningFast(fasts);
   const streak = fastStreak(fasts);
@@ -126,9 +128,11 @@ export function initFastClock() {
 
 // ---------- water and exercise cards ----------
 
-export async function dayTrackersCard() {
-  const today = dayKey();
-  const [rec, goalRaw, entries] = await Promise.all([loadDay(today), db.getMeta("waterGoal", null), db.getByIndex("entries", "date", today)]);
+export async function dayTrackersCard(data = null) {
+  const today = data?.today ?? dayKey();
+  const [rec, goalRaw, entries] = data
+    ? [dayRecord(today, data.days.find((d) => d.date === today) ?? null), data.getMeta("waterGoal", null), data.todayEntries]
+    : await Promise.all([loadDay(today), db.getMeta("waterGoal", null), db.getByIndex("entries", "date", today)]);
   const goal = waterGoalOf(goalRaw);
   const food = sumEntries(entries).kcal;
   const pct = Math.min(1, rec.water / goal);

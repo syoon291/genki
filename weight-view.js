@@ -44,8 +44,10 @@ export async function syncProfileWeight() {
 
 // ---------- the card ----------
 
-export async function weightCard() {
-  const [list, profile] = await Promise.all([db.getAll("weighIns"), db.getMeta("profile", null)]);
+export async function weightCard(data = null) {
+  const [list, profile] = data
+    ? [data.weighIns, data.getMeta("profile", null)]
+    : await Promise.all([db.getAll("weighIns"), db.getMeta("profile", null)]);
   if (!list.length) {
     return `<h3>Weight</h3>
     <div class="card empty">

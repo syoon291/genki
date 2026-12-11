@@ -113,3 +113,15 @@ test("the bundled tables load and search", () => {
     assert.ok(searchFoods("chicken breast", [foods]).length > 0);
   }
 });
+
+test("fromTableRow precomputes headWords and nameWords for fast searchFoods ranking", () => {
+  const f = fromTableRow(["u1", "Café, roasted, whole", 2, 0.1, 0, 0], "us");
+  assert.deepEqual(f.headWords, ["cafe"]);
+  assert.deepEqual(f.nameWords, ["cafe", "roasted", "whole"]);
+  // Plain food objects without precomputed headWords still rank identically.
+  const plain = [
+    { id: "c", name: "Rice crackers", source: "us" },
+    { id: "w", name: "Rice, white, cooked", source: "us" },
+  ];
+  assert.equal(searchFoods("rice", [plain])[0].id, "w");
+});

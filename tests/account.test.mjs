@@ -204,3 +204,38 @@ test("the account config takes only a project address and its publishable key", 
   assert.match(accountConfigProblem("https://evil.example.com", CFG.key), /supabase\.co/);
   assert.match(accountConfigProblem(CFG.url, ""), /both/);
 });
+
+test("storesToRows and rowsToStores ignore prototype-inherited store names and malformed rows", () => {
+  const badStores = {
+    toString: [{ id: "x" }],
+    constructor: [{ id: "y" }],
+    entries: [{ id: "e1", kcal: 100, editedAt: "2026-01-01T00:00:00.000Z" }],
+    deleted: [{ id: "toString:\"x\"", store: "toString", key: "x", at: "2026-01-02T00:00:00.000Z" }],
+  };
+  const rows = storesToRows(badStores, KP);
+  assert.equal(rows.size, 1);
+  assert.equal([...rows.values()][0].store, "entries");
+
+  const parsed = rowsToStores([
+    { store: "toString", key: '"x"', data: { id: "x" }, edited_at: "2026-01-01T00:00:00Z", deleted: false },
+    { store: "constructor", key: '"y"', data: { id: "y" }, edited_at: "2026-01-01T00:00:00Z", deleted: true },
+    { store: "entries", key: '"missing"', data: { kcal: 50 }, edited_at: "2026-01-01T00:00:00Z", deleted: false },
+    { store: "entries", key: '""', data: { id: "", kcal: 50 }, edited_at: "2026-01-01T00:00:00Z", deleted: false },
+    { store: "entries", key: '"arr"', data: ["bad"], edited_at: "2026-01-01T00:00:00Z", deleted: false },
+    { store: "entries", key: '"ok"', data: { id: "ok", kcal: 120 }, edited_at: "2026-01-01T00:00:00Z", deleted: false },
+  ], KP);
+  assert.deepEqual(parsed.entries.map((e) => e.id), ["ok"]);
+  assert.deepEqual(parsed.deleted, []);
+});
+
+test("storesToRows clamps future edited_at timestamps more than one year ahead", () => {
+  const farFuture = "2099-06-15T12:00:00.000Z";
+  const rows = storesToRows({
+    entries: [{ id: "e1", kcal: 10, editedAt: farFuture }],
+    deleted: [{ id: tombstoneId("entries", "e2"), store: "entries", key: "e2", at: farFuture }],
+  }, KP);
+  const maxAllowed = Math.floor(Date.now() / 864e5) * 864e5 + 365 * 864e5;
+  for (const row of rows.values()) {
+    assert.equal(Date.parse(row.edited_at), maxAllowed);
+  }
+});

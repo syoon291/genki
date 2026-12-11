@@ -18,6 +18,7 @@ import { handleScanClick, setScanRerender } from "./scans-view.js";
 import { fastingCard, dayTrackersCard, handleTrackerClick, setTrackerRerender, initFastClock } from "./trackers-view.js";
 import { workoutsView, todayWorkoutCard, handleLiftClick, handleLiftInput, handleLiftSubmit, setLiftRerender, initRestTimer, showPlans, showLog } from "./workouts-view.js";
 import { coachCards, handleCoachClick, setCoachRerender } from "./coach-view.js";
+import { weekWindow } from "./coach.js";
 import { initContrast, setContrast, contrastSection } from "./contrast.js";
 import { accountsOn, accountSection, handleAccountAct, handleAccountSubmit, setAccountHooks, clearAccountNote, accountAutoSync, accountErrorNotice, hideAccountNotice, acceptSignInLink, isSignInHash } from "./account-view.js";
 
@@ -45,19 +46,59 @@ function greeting(d = new Date()) {
   return "Good evening";
 }
 
+// Load every store the Today tab needs in one readonly IDB transaction so its
+// cards share a single snapshot instead of repeating ~45 separate transactions.
+async function loadTodayData() {
+  const today = dayKey();
+  const { lastWeek } = weekWindow(today);
+  const batch = await db.readBatch(
+    ["meta", "weighIns", "workouts", "fasts", "days", "myFoods", "myMeals", "exercises"],
+    { entries: { index: "date", lower: lastWeek[0], upper: today } },
+  );
+  const meta = new Map(batch.meta.map((r) => [r.key, r.value]));
+  const getMeta = (k, fallback = null) => (meta.has(k) ? meta.get(k) : fallback);
+  return {
+    today,
+    meta,
+    getMeta,
+    recentEntries: batch.entries,
+    todayEntries: batch.entries.filter((e) => e.date === today),
+    weighIns: batch.weighIns,
+    workouts: batch.workouts,
+    fasts: batch.fasts,
+    days: batch.days,
+    myFoods: batch.myFoods,
+    myMeals: batch.myMeals,
+    exercises: batch.exercises,
+  };
+}
+
 const RENDER = {
-  today: async () => `
+  today: async () => {
+    const head = `
     <h2>${greeting()}</h2>
-    <p class="sub">${esc(new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))}</p>
-    ${storeError ? "" : await accountErrorNotice()}
-    ${storeError ? "" : await syncErrorNotice()}
-    ${storeError ? "" : await todayTiles()}
+    <p class="sub">${esc(new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))}</p>`;
+    if (storeError) return `${head}\n    <a class="btn ghost log-link" href="#nutrition">Log food</a>`;
+    const [accountNotice, syncNotice, data] = await Promise.all([accountErrorNotice(), syncErrorNotice(), loadTodayData()]);
+    const [tiles, coach, fasting, trackers, weight, workout] = await Promise.all([
+      todayTiles(data),
+      coachCards(data),
+      fastingCard(data),
+      dayTrackersCard(data),
+      weightCard(data),
+      todayWorkoutCard(data),
+    ]);
+    return `${head}
+    ${accountNotice}
+    ${syncNotice}
+    ${tiles}
     <a class="btn ghost log-link" href="#nutrition">Log food</a>
-    ${storeError ? "" : await coachCards()}
-    ${storeError ? "" : await fastingCard()}
-    ${storeError ? "" : await dayTrackersCard()}
-    ${storeError ? "" : await weightCard()}
-    ${storeError ? "" : await todayWorkoutCard()}`,
+    ${coach}
+    ${fasting}
+    ${trackers}
+    ${weight}
+    ${workout}`;
+  },
   nutrition: () => (storeError ? `<h2>Nutrition</h2>` : nutritionView()),
   workouts: () => (storeError ? `<h2>Workouts</h2>` : workoutsView()),
   progress: () => (storeError ? `<h2>Progress</h2>` : progressView()),
@@ -350,8 +391,20 @@ try {
   storeError = e.message;
 }
 render();
-if (!storeError && signInHash) acceptSignInLink(signInHash).then((handled) => { if (handled) openSheet("account", { keepNotes: true }); }, (e) => console.warn("genki: sign-in link failed", e));
-if (!storeError) { autoSync(); if (!signInHash) accountAutoSync(); }
+// Serialize startup syncs so GitHub autoSync and Supabase accountAutoSync never
+// race into db.applyChanges().
+if (!storeError) {
+  (async () => {
+    if (signInHash) {
+      try { if (await acceptSignInLink(signInHash)) await openSheet("account", { keepNotes: true }); }
+      catch (e) { console.warn("genki: sign-in link failed", e); }
+    }
+    try { await autoSync(); } catch (e) { console.warn("genki: auto-sync failed", e); }
+    if (!signInHash) {
+      try { await accountAutoSync(); } catch (e) { console.warn("genki: account auto-sync failed", e); }
+    }
+  })();
+}
 
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   navigator.serviceWorker.register("sw.js").catch(() => {});

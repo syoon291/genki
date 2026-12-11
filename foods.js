@@ -32,19 +32,23 @@ export function extrasOf(o) {
   return out;
 }
 
+const headWordsOf = (name) => searchKey(String(name).split(",")[0]).split(" ");
+
 // Rows from foods/*.json: [id, name, kcal, protein, fat, carbs, portions?].
 export function fromTableRow(row, source) {
   const [id, name, kcal, protein, fat, carbs, portions = []] = row;
   const units = [{ label: "g", grams: 1, factor: 0.01 }];
   for (const [label, grams] of portions) units.push({ label, grams, factor: grams / 100 });
-  return { id, name, source, kcal, protein, fat, carbs, per: "100 g", units, key: searchKey(name) };
+  const key = searchKey(name);
+  return { id, name, source, kcal, protein, fat, carbs, per: "100 g", units, key, nameWords: key.split(" "), headWords: headWordsOf(name) };
 }
 
 // A saved "my food": nutrients per serving, optionally with the serving's weight in grams.
 export function fromMyFood(f) {
   const units = [{ label: f.serving || "serving", factor: 1 }];
   if (f.grams > 0) units.push({ label: "g", grams: 1, factor: 1 / f.grams });
-  return { id: f.id, name: f.name, source: "my", kcal: f.kcal, protein: f.protein, fat: f.fat ?? 0, carbs: f.carbs ?? 0, ...extrasOf(f), per: "serving", units, key: searchKey(f.brand ? `${f.name} ${f.brand}` : f.name), brand: f.brand || "", uses: f.uses ?? 0, lastUsed: f.lastUsed ?? "", recipe: !!f.recipe };
+  const key = searchKey(f.brand ? `${f.name} ${f.brand}` : f.name);
+  return { id: f.id, name: f.name, source: "my", kcal: f.kcal, protein: f.protein, fat: f.fat ?? 0, carbs: f.carbs ?? 0, ...extrasOf(f), per: "serving", units, key, nameWords: key.split(" "), headWords: headWordsOf(f.name), brand: f.brand || "", uses: f.uses ?? 0, lastUsed: f.lastUsed ?? "", recipe: !!f.recipe };
 }
 
 // A food rebuilt from a log entry, so it can be logged again as it was: its
@@ -184,7 +188,7 @@ export function searchFoods(query, lists, limit = 40, logged = null) {
   for (const list of lists) {
     for (const f of list) {
       const key = f.key ?? searchKey(f.name);
-      const nameWords = key.split(" ");
+      const nameWords = f.nameWords ?? key.split(" ");
       let ok = true, spread = 0;
       for (const w of words) {
         const at = nameWords.findIndex((nw) => nw.startsWith(w));
@@ -197,7 +201,7 @@ export function searchFoods(query, lists, limit = 40, logged = null) {
       let score = f.source === "my" ? 0 : logged?.has(`${f.source}:${f.id}`) ? 500 : 1000;
       // "Rice, white" over "Rice beans" or "Rice crackers": the name's first
       // part is the query itself, not a longer thing that starts with it.
-      const head = searchKey(String(f.name).split(",")[0]).split(" ");
+      const head = f.headWords ?? headWordsOf(f.name);
       if (head.length > words.length && words.every((w) => head.includes(w))) score += 40;
       for (const nw of nameWords) {
         if (ODD_FORM.has(nw) && !words.includes(nw)) score += 80;

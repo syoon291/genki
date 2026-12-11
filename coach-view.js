@@ -16,16 +16,17 @@ const targetsOf = (p) => (p && !profileProblems(p).length ? targets(p) : null);
 
 // Entries of the two weeks the cards look at (last week and this week so far).
 async function recentEntries(today) {
-  const { thisWeek, lastWeek } = weekWindow(today);
-  const lists = await Promise.all([...lastWeek, ...thisWeek].map((d) => db.getByIndex("entries", "date", d)));
-  return lists.flat();
+  const { lastWeek } = weekWindow(today);
+  return db.getByIndexRange("entries", "date", lastWeek[0], today);
 }
 
-export async function coachCards() {
-  const today = dayKey();
-  const [profile, entries, weighIns, sessions, fasts, days, waterGoal, myFoods, myMeals, exercises] = await Promise.all([
-    db.getMeta("profile", null), recentEntries(today), db.getAll("weighIns"), db.getAll("workouts"), db.getAll("fasts"), db.getAll("days"), db.getMeta("waterGoal", null), db.getAll("myFoods"), db.getAll("myMeals"), db.getAll("exercises"),
-  ]);
+export async function coachCards(data = null) {
+  const today = data?.today ?? dayKey();
+  const [profile, entries, weighIns, sessions, fasts, days, waterGoal, myFoods, myMeals, exercises] = data
+    ? [data.getMeta("profile", null), data.recentEntries, data.weighIns, data.workouts, data.fasts, data.days, data.getMeta("waterGoal", null), data.myFoods, data.myMeals, data.exercises]
+    : await Promise.all([
+      db.getMeta("profile", null), recentEntries(today), db.getAll("weighIns"), db.getAll("workouts"), db.getAll("fasts"), db.getAll("days"), db.getMeta("waterGoal", null), db.getAll("myFoods"), db.getAll("myMeals"), db.getAll("exercises"),
+    ]);
   const exNames = Object.fromEntries(exercises.map((e) => [e.id, e.name]));
   const t = targetsOf(profile);
   const eaten = sumEntries(entries.filter((e) => e.date === today));

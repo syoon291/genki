@@ -36,13 +36,14 @@ function fakeGitHub({ file = null, repo = { private: true, permissions: { push: 
   return state;
 }
 
-test("every request carries the token only in the Authorization header, uncached", async () => {
+test("every request carries the token only in the Authorization header, uncached, redirect error", async () => {
   const gh = fakeGitHub({ file: { sha: "abc", text: "{}" } });
   await fetchRemote(TOKEN, gh.fetch);
   await pushFile(TOKEN, "{}", "abc", { fetchFn: gh.fetch });
   for (const c of gh.calls) {
     assert.equal(c.init.headers.Authorization, `Bearer ${TOKEN}`);
     assert.equal(c.init.cache, "no-store");
+    assert.equal(c.init.redirect, "error");
     assert.ok(!c.url.includes(TOKEN));
     assert.ok(!(c.init.body || "").includes(TOKEN));
   }
@@ -217,4 +218,29 @@ test("two devices syncing in turn keep each other's records and deletes", async 
   assert.deepEqual(phone.entries.map((e) => e.id).sort(), ["dinner", "lunch"]);
   tablet = await sync(tablet);
   assert.deepEqual(tablet.weighIns, []);
+});
+
+test("remoteSha requests application/vnd.github.object+json so files over 1 MB work", async () => {
+  const gh = fakeGitHub({ file: { sha: "bigsha", text: "{}" } });
+  assert.equal(await remoteSha(TOKEN, gh.fetch), "bigsha");
+  assert.equal(gh.calls[0].init.headers.Accept, "application/vnd.github.object+json");
+});
+
+test("mergeSync refuses to write when the repo is not private", async () => {
+  const gh = fakeGitHub({ repo: { private: false, permissions: { push: true } } });
+  await assert.rejects(mergeSync(TOKEN, () => "secret", { fetchFn: gh.fetch }), /not private/);
+  assert.equal(gh.calls.filter((c) => c.method === "PUT").length, 0);
+});
+
+test("a 422 response is retried as a conflict only when no sha was sent", async () => {
+  const gh = fakeGitHub({ file: { sha: "v1", text: "{}" }, status: { PUT: [422] } });
+  await assert.rejects(pushFile(TOKEN, "{}", "v1", { fetchFn: gh.fetch }), (e) => e instanceof SyncError && e.status === 422);
+  assert.equal(gh.calls.filter((c) => c.method === "PUT").length, 1);
+});
+
+test("malformed non-JSON 200 responses become clean SyncErrors", async () => {
+  const html200 = async () => new Response("<html>oops</html>", { status: 200 });
+  await assert.rejects(checkAccess(TOKEN, html200), (e) => e instanceof SyncError && /unexpected answer/.test(e.message));
+  await assert.rejects(remoteSha(TOKEN, html200), (e) => e instanceof SyncError && /unexpected answer/.test(e.message));
+  await assert.rejects(pushFile(TOKEN, "{}", null, { fetchFn: html200 }), (e) => e instanceof SyncError && /unexpected answer/.test(e.message));
 });

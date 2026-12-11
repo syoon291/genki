@@ -29,11 +29,15 @@ for (const f of shell) if (!existsSync(f)) fail(`sw.js precaches ${f}, which doe
 // Every module the app imports must be precached, or the app breaks offline.
 for (const m of MODULES) for (const [, f] of readFileSync(m, "utf8").matchAll(/from "\.\/([^"]+)"/g)) if (!shell.includes(f)) fail(`${m} imports ${f}, but sw.js does not precache it`);
 
-// Every data file the app fetches must be precached too, and must be a valid food table.
+// Every data file the app fetches must exist, be a valid food table, and be
+// runtime-cached on demand (not eagerly precached in SHELL).
+const dataFiles = [];
 for (const m of MODULES) for (const [, f] of readFileSync(m, "utf8").matchAll(/fetch\(`(foods\/[^`]+)`/g)) {
   for (const src of ["jp", "us"]) {
     const file = f.replace("${src}", src);
-    if (!shell.includes(file)) fail(`${m} fetches ${file}, but sw.js does not precache it`);
+    dataFiles.push(file);
+    if (!existsSync(file)) fail(`${m} fetches ${file}, which does not exist`);
+    if (shell.includes(file)) fail(`sw.js eagerly precaches ${file}; food tables are runtime-cached on demand`);
     let t;
     try { t = JSON.parse(readFileSync(file, "utf8")); } catch (e) { fail(`${file} is not valid JSON: ${e.message}`); }
     if (!t.meta?.source || !Array.isArray(t.foods) || t.foods.length < 100) fail(`${file} is not a food table`);
@@ -73,11 +77,11 @@ for (const m of MODULES.filter((m) => m !== "account-view.js")) if (/(from|impor
 // Only openfoodfacts.js talks to Open Food Facts.
 for (const m of MODULES.filter((m) => m !== "openfoodfacts.js")) if (readFileSync(m, "utf8").includes("openfoodfacts.org")) fail(`${m} calls Open Food Facts; only openfoodfacts.js may`);
 
-// The Pages workflow copies an explicit file list into the site: every precached file must be in it.
+// The Pages workflow copies an explicit file list into the site: every precached and runtime-fetched file must be in it.
 const wf = readFileSync(".github/workflows/pages.yml", "utf8").match(/cp -R ([^\n]*) _site\//);
 if (!wf) fail("could not find the site copy step in .github/workflows/pages.yml");
 const staged = wf[1].trim().split(/\s+/);
-for (const f of shell) if (!staged.includes(f.split("/")[0])) fail(`sw.js precaches ${f}, but the Pages workflow does not copy it into the site`);
+for (const f of [...shell, ...dataFiles]) if (!staged.includes(f.split("/")[0])) fail(`${f} is used by the app, but the Pages workflow does not copy it into the site`);
 
 // Color tokens keep their contrast floors in all four themes (scripts/contrast.mjs).
 const low = contrastFailures(readFileSync("styles.css", "utf8"));

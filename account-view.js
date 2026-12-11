@@ -133,15 +133,23 @@ async function run(job) {
 // ---------- session ----------
 
 async function refresh(session) {
-  try {
-    const next = await refreshSession(CFG, session);
-    await db.setDevice("accountSession", next);
-    return next;
-  } catch (e) {
+  let next;
+  try { next = await refreshSession(CFG, session); }
+  catch (e) {
+    // Another tab (or call) may have rotated the refresh token first: its
+    // newer session is good, so use it rather than forget it.
+    const stored = await db.getDevice("accountSession", null);
+    if (stored && stored.refreshToken !== session.refreshToken) return stored;
     // The sign-in is gone for good (revoked, expired, account deleted): forget it.
     if (e.status === 400 || e.status === 401 || e.status === 403) await db.delDevice("accountSession");
     throw e;
   }
+  // Keep what another tab did meanwhile: a newer session wins, a sign-out stays.
+  const stored = await db.getDevice("accountSession", null);
+  if (!stored) throw new Error("You are signed out. Sign in again.");
+  if (stored.refreshToken !== session.refreshToken) return stored;
+  await db.setDevice("accountSession", next);
+  return next;
 }
 
 async function withSession(fn) {
@@ -197,11 +205,23 @@ export function handleAccountAct(act) {
     run(async () => {
       if (!confirm("Sign out? genki's data stays on this phone, and only this account can sync it again.")) return;
       const session = await db.getDevice("accountSession", null);
+      const linked = !!session && (await db.getDevice("accountOwner", null)) === session.user.id;
+      // Send the latest edits up first, so the account's copy is current
+      // before an erase below.
+      let synced = false;
+      if (linked) {
+        try { await accountSync({ interactive: false }); synced = true; }
+        catch (e) { console.warn("genki: last sync before sign-out failed", e.message); }
+      }
+      const current = (await db.getDevice("accountSession", null)) || session;
       // Best effort: the sign-in is forgotten here even if the server cannot be reached.
-      if (session) await signOut(CFG, session).catch((e) => console.warn("genki: sign-out did not reach the server", e.message));
+      if (current) await signOut(CFG, current).catch((e) => console.warn("genki: sign-out did not reach the server", e.message));
       for (const k of ["accountSession", "accountSyncError", "accountNoticeHidden"]) await db.delDevice(k);
+      const keeps = synced ? "your account keeps its copy"
+        : linked ? "the last sync failed, so edits since your last sync are only on this phone and would be lost"
+        : "this phone's data was never sent to your account, so erasing it loses it";
       // A shared phone: the next person should not be able to read this one's log.
-      if (confirm("Signed out. Also erase genki's data on this phone? Do this if someone else uses this phone: your account keeps its copy.")) {
+      if (confirm(`Signed out. Also erase genki's data on this phone? Do this if someone else uses this phone: ${keeps}.`)) {
         await eraseLocal();
         say("Signed out, and this phone's data erased.", "good");
       } else {
@@ -214,11 +234,13 @@ export function handleAccountAct(act) {
   return false;
 }
 
+const DEVICE_KEYS = ["syncToken", "syncSha", "lastSyncedAt", "lastSyncError", "syncNoticeHidden", "accountOwner", "accountLastSyncedAt", "accountSyncError", "accountNoticeHidden"];
+
 async function eraseLocal() {
   const names = await db.storeNames();
   await db.replaceAll(Object.fromEntries(names.map((n) => [n, []])));
   try { await db.setMeta("createdAt", new Date().toISOString()); } catch {}
-  for (const k of ["accountOwner", "accountLastSyncedAt", "accountSyncError", "accountNoticeHidden"]) await db.delDevice(k);
+  for (const k of DEVICE_KEYS) await db.delDevice(k);
   onRestored();
 }
 
@@ -284,7 +306,7 @@ async function accountSync({ interactive, fresh = false }) {
 // On open: a signed-in, linked device syncs once a local day, quietly. A
 // failure is kept to show in the Account section and on Today, never thrown.
 export async function accountAutoSync(now = new Date()) {
-  if (!accountsOn()) return;
+  if (!accountsOn() || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
   try {
     const session = await db.getDevice("accountSession", null);
     const owner = await db.getDevice("accountOwner", null);
@@ -333,8 +355,12 @@ export async function accountErrorNotice() {
   if (!accountsOn()) return "";
   let error = null, hidden = false;
   try {
-    error = await db.getDevice("accountSyncError", null);
-    hidden = !!(await db.getDevice("accountNoticeHidden", false));
+    const [err, hid] = await Promise.all([
+      db.getDevice("accountSyncError", null),
+      db.getDevice("accountNoticeHidden", false),
+    ]);
+    error = err;
+    hidden = !!hid;
   } catch (e) { console.warn("genki: could not read the account state", e); return ""; }
   if (!error || hidden) return "";
   return `

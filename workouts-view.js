@@ -30,11 +30,16 @@ let earlierShown = 10; // how many earlier days the log lists
 let lastSaved = null;  // summary card after finishing a session
 let note = null;       // { text, tone } for the Plan tab's status line, shown once
 
-async function load() {
-  const [plan, next, draft, unit, form, focus, liftlog, sessions, exercises] = await Promise.all([
-    db.getMeta(META.plan, null), db.getMeta(META.next, 0), db.getMeta(META.draft, null), db.getMeta(META.unit, "kg"),
-    db.getMeta(META.form, null), db.getMeta(META.focus, null), db.getMeta(META.liftlog, null), db.getAll("workouts"), db.getAll("exercises"),
-  ]);
+async function load(data = null) {
+  const [plan, next, draft, unit, form, focus, liftlog, sessions, exercises] = data
+    ? [
+      data.getMeta(META.plan, null), data.getMeta(META.next, 0), data.getMeta(META.draft, null), data.getMeta(META.unit, "kg"),
+      data.getMeta(META.form, null), data.getMeta(META.focus, null), data.getMeta(META.liftlog, null), data.workouts, data.exercises,
+    ]
+    : await Promise.all([
+      db.getMeta(META.plan, null), db.getMeta(META.next, 0), db.getMeta(META.draft, null), db.getMeta(META.unit, "kg"),
+      db.getMeta(META.form, null), db.getMeta(META.focus, null), db.getMeta(META.liftlog, null), db.getAll("workouts"), db.getAll("exercises"),
+    ]);
   const names = Object.fromEntries(exercises.map((e) => [e.id, e.name]));
   S = { plan, next, draft, unit: L.UNITS.includes(unit) ? unit : "kg", form: { ...DEFAULT_FORM, ...(form || {}) }, focus, liftlog, sessions, names };
   return S;
@@ -559,8 +564,8 @@ function viewSettings() {
 // Today's workouts in one line and a way to the log. A plan session in progress
 // keeps its Continue card; with a plan, its next day is a small link, never the
 // main action (owner decision 2026-12-01: free-form logging first, plans optional).
-export async function todayWorkoutCard() {
-  await load();
+export async function todayWorkoutCard(data = null) {
+  await load(data);
   if (S.draft) {
     const d = S.draft;
     const done = d.entries.reduce((a, e) => a + e.sets.filter((x) => x.done).length, 0);

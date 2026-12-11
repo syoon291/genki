@@ -43,9 +43,13 @@ test("records written before editedAt existed fall back to their own times", () 
   assert.equal(m.weighIns[0].kg, 70);
 });
 
-test("the first-open date keeps the earliest, not the newest", () => {
+test("the first-open date keeps the earliest, not the newest, and adopts remote when local is missing", () => {
   const m = mergeStores({ meta: [{ key: "createdAt", value: T(9), editedAt: T(9) }] }, { meta: [{ key: "createdAt", value: T(1), editedAt: T(1) }] }, KEY_PATHS);
   assert.equal(m.meta[0].value, T(1));
+  const adopted = mergeStores({ meta: [{ key: "createdAt", value: "", editedAt: T(9) }] }, { meta: [{ key: "createdAt", value: T(3), editedAt: T(3) }] }, KEY_PATHS);
+  assert.equal(adopted.meta[0].value, T(3));
+  const adoptedNull = mergeStores({ meta: [{ key: "createdAt", value: null, editedAt: T(9) }] }, { meta: [{ key: "createdAt", value: T(3), editedAt: T(3) }] }, KEY_PATHS);
+  assert.equal(adoptedNull.meta[0].value, T(3));
 });
 
 test("a delete on one device is not undone by the other", () => {

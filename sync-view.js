@@ -200,8 +200,12 @@ async function restore() {
 export async function syncErrorNotice() {
   let error = null, hidden = false;
   try {
-    error = await db.getDevice("lastSyncError", null);
-    hidden = !!(await db.getDevice("syncNoticeHidden", false));
+    const [err, hid] = await Promise.all([
+      db.getDevice("lastSyncError", null),
+      db.getDevice("syncNoticeHidden", false),
+    ]);
+    error = err;
+    hidden = !!hid;
   } catch (e) { console.warn("genki: could not read the sync state", e); return ""; }
   if (!error || hidden) return "";
   return `
@@ -221,6 +225,7 @@ export async function hideSyncNotice() {
 // On open: a linked device with a token syncs once a local day, quietly.
 // A failure is kept to show in the Sync section and on Today, never thrown.
 export async function autoSync(now = new Date()) {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
   try {
     const token = await db.getDevice("syncToken", null);
     const sha = await db.getDevice("syncSha", null);

@@ -24,6 +24,11 @@ export function announce(text) {
   announceTimer = setTimeout(() => { el.textContent = text; }, 150);
 }
 
+function reportError(what, err) {
+  console.warn(`genki: ${what} failed`, err);
+  if (typeof alert === "function") alert(`That did not work: ${err?.message || err}`);
+}
+
 // A short bar above the tab bar after a removal: what went, and an Undo
 // button that puts it back. One at a time; a new one replaces the last, and
 // it goes by itself after a few seconds. The message is also spoken.
@@ -41,7 +46,11 @@ export function offerUndo(text, undo, ms = 8000) {
   const hide = () => { clearTimeout(undoTimer); bar.hidden = true; bar.querySelector("button").onclick = null; };
   clearTimeout(undoTimer);
   bar.querySelector("span").textContent = text;
-  bar.querySelector("button").onclick = async () => { hide(); await undo(); };
+  bar.querySelector("button").onclick = async () => {
+    hide();
+    try { await undo(); }
+    catch (err) { reportError("undo", err); }
+  };
   bar.hidden = false;
   undoTimer = setTimeout(hide, ms);
   announce(`${text} Undo is available for a few seconds.`);
@@ -141,22 +150,28 @@ export function panelEl() { return panel(); }
 export function initPanel() {
   const d = dialog();
   const p = panel();
+  const runInput = (e) => {
+    try { Promise.resolve(handlers.input?.(e)).catch((err) => reportError("sheet input", err)); }
+    catch (err) { reportError("sheet input", err); }
+  };
   p.addEventListener("click", (e) => {
     const el = e.target.closest("[data-act]");
     if (!el || !p.contains(el)) return;
     if (el.dataset.act === "close") { closePanel(); return; }
     // A tapped control whose handler is still writing ignores a second tap.
     const h = handlers;
-    singleFlight(busyEls, el, () => h.click?.(el.dataset.act, el, e));
+    try { singleFlight(busyEls, el, () => h.click?.(el.dataset.act, el, e))?.catch((err) => reportError("sheet action", err)); }
+    catch (err) { reportError("sheet action", err); }
   });
   p.addEventListener("submit", (e) => {
     e.preventDefault();
     // A form whose submit is still writing ignores a second tap or Enter.
     const h = handlers;
-    singleFlight(busyEls, e.target, () => h.submit?.(e.target, e));
+    try { singleFlight(busyEls, e.target, () => h.submit?.(e.target, e))?.catch((err) => reportError("sheet submit", err)); }
+    catch (err) { reportError("sheet submit", err); }
   });
-  p.addEventListener("input", (e) => handlers.input?.(e));
-  p.addEventListener("change", (e) => { if (e.target.matches("select, input[type=radio], input[type=checkbox]")) handlers.input?.(e); });
+  p.addEventListener("input", runInput);
+  p.addEventListener("change", (e) => { if (e.target.matches("select, input[type=radio], input[type=checkbox]")) runInput(e); });
   d.addEventListener("click", (e) => { if (e.target === d) closePanel(); });
   d.addEventListener("close", () => {
     handlers.close?.(); handlers = {};

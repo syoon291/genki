@@ -122,8 +122,11 @@ export async function deleteAccount(cfg, session, fetchFn = fetch) {
 
 const SEP = "\u0000";
 const rowId = (store, key) => `${store}${SEP}${key}`;
-const EPOCH = new Date(0).toISOString();
+// An edit time as the database stores it. A time over a year ahead (a corrupt
+// record, a clock far ahead) is pulled back, so it cannot break every sync.
+const iso = (t) => new Date(Number.isFinite(t) && t > 0 ? Math.min(t, Math.floor(Date.now() / 864e5) * 864e5 + 365 * 864e5) : 0).toISOString();
 const ms = (v) => { const t = Date.parse(v); return Number.isNaN(t) ? 0 : t; };
+const hasStore = (keyPaths, store) => typeof store === "string" && store !== TOMBSTONES && Object.hasOwn(keyPaths, store);
 
 // JSON with object keys sorted, so a record that round-tripped through the
 // database (which reorders keys) compares equal to the same record here.
@@ -139,21 +142,20 @@ export function stableJson(v) {
 export function storesToRows(stores, keyPaths) {
   const rows = new Map();
   for (const [store, recs] of Object.entries(stores || {})) {
-    if (store === TOMBSTONES) continue;
+    if (!hasStore(keyPaths, store)) continue;
     const kp = keyPaths[store];
-    if (!kp) continue;
     for (const r of recs) {
       const key = JSON.stringify(r[kp]);
       const t = editedMs(r);
-      rows.set(rowId(store, key), { store, key, data: r, edited_at: t ? new Date(t).toISOString() : EPOCH, deleted: false });
+      rows.set(rowId(store, key), { store, key, data: r, edited_at: iso(t), deleted: false });
     }
   }
   for (const t of stores?.[TOMBSTONES] ?? []) {
-    if (!t || typeof t.store !== "string" || !keyPaths[t.store]) continue;
+    if (!t || !hasStore(keyPaths, t.store)) continue;
     const key = JSON.stringify(t.key);
     const id = rowId(t.store, key);
     if (rows.has(id)) continue;
-    rows.set(id, { store: t.store, key, data: t, edited_at: ms(t.at) ? new Date(ms(t.at)).toISOString() : EPOCH, deleted: true });
+    rows.set(id, { store: t.store, key, data: t, edited_at: iso(ms(t.at)), deleted: true });
   }
   return rows;
 }
@@ -165,14 +167,16 @@ export function rowsToStores(rows, keyPaths) {
   const out = {};
   for (const name of Object.keys(keyPaths)) out[name] = [];
   for (const row of rows) {
-    if (!keyPaths[row.store] || row.store === TOMBSTONES) continue;
+    if (!row || !hasStore(keyPaths, row.store)) continue;
+    const kp = keyPaths[row.store];
     if (!row.deleted) {
-      if (row.data && typeof row.data === "object") out[row.store].push(row.data);
+      // A record without its key (malformed, or from a newer genki) is left out.
+      if (row.data && typeof row.data === "object" && !Array.isArray(row.data) && row.data[kp] != null && row.data[kp] !== "") out[row.store].push(row.data);
       continue;
     }
     let key;
     try { key = JSON.parse(row.key); } catch { continue; }
-    const d = row.data && typeof row.data === "object" ? row.data : {};
+    const d = row.data && typeof row.data === "object" && !Array.isArray(row.data) ? row.data : {};
     const id = tombstoneId(row.store, key);
     out[TOMBSTONES].push({ ...d, id, store: row.store, key, at: d.at || row.edited_at });
   }

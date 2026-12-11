@@ -47,7 +47,9 @@ const keyOf = (r, kp) => JSON.stringify(r[kp]);
 
 function newer(local, remote, store) {
   // The first-open date is a fact, not an edit: keep the earliest.
-  if (store === "meta" && local.key === "createdAt") return ms(remote.value) && ms(remote.value) < ms(local.value) ? remote : local;
+  if (store === "meta" && local.key === "createdAt") {
+    return ms(remote.value) && (!ms(local.value) || ms(remote.value) < ms(local.value)) ? remote : local;
+  }
   return editedMs(remote) > editedMs(local) ? remote : local;
 }
 

@@ -34,8 +34,10 @@ export function parseBackup(text, knownStores, keyPaths = {}) {
   if (data.schema > SCHEMA) return { ok: false, error: "The backup comes from a newer version of genki. Update the app first." };
   const stores = data.stores;
   if (!stores || typeof stores !== "object" || Array.isArray(stores)) return { ok: false, error: "The backup has no data." };
+  const entries = Object.entries(stores);
+  if (!entries.length) return { ok: false, error: "The backup has no data." };
   const known = new Set(knownStores);
-  for (const [name, records] of Object.entries(stores)) {
+  for (const [name, records] of entries) {
     if (!known.has(name)) return { ok: false, error: `The backup has an unknown section "${name}".` };
     if (!Array.isArray(records)) return { ok: false, error: `The "${name}" section is not a list.` };
     if (records.some((r) => !r || typeof r !== "object" || Array.isArray(r))) return { ok: false, error: `The "${name}" section has a bad record.` };
