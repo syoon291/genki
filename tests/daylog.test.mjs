@@ -128,3 +128,69 @@ test("emptiedBy names the exercise only when its last set is deleted", () => {
   assert.equal(L.emptiedBy([set("bench")], 0), "bench");
   assert.equal(L.emptiedBy(sets, 5), null);
 });
+
+test("isUnilateral detects library single-side exercises and custom 'Single ...' names", () => {
+  assert.equal(L.isUnilateral("sl-rdl"), true);
+  assert.equal(L.isUnilateral("db-row"), true);
+  assert.equal(L.isUnilateral("bss"), true);
+  assert.equal(L.isUnilateral("bench"), false);
+  const names = {
+    "x-single-arm-cable-curl": "Single arm cable curl",
+    "x-single-leg-press": "Single-leg press",
+    "x-one-arm-pulldown": "One-arm lat pulldown",
+    "x-unilateral-row": "Unilateral chest-supported row",
+    "x-cable-row": "Seated wide row",
+  };
+  assert.equal(L.isUnilateral("x-single-arm-cable-curl", names), true);
+  assert.equal(L.isUnilateral("x-single-leg-press", names), true);
+  assert.equal(L.isUnilateral("x-one-arm-pulldown", names), true);
+  assert.equal(L.isUnilateral("x-unilateral-row", names), true);
+  assert.equal(L.isUnilateral("x-cable-row", names), false);
+});
+
+test("parseSideEntry reads left and right rep boxes (both sides or one side)", () => {
+  assert.deepEqual(L.parseSideEntry("10", "9"), { reps: 9, repsL: 10, repsR: 9 });
+  assert.deepEqual(L.parseSideEntry("8.5H", "8+1"), { reps: 8, repsL: 8.5, repsR: 8, extra: 1, hard: true });
+  assert.deepEqual(L.parseSideEntry("10", ""), { reps: 10, side: "L" });
+  assert.deepEqual(L.parseSideEntry("", "8H"), { reps: 8, hard: true, side: "R" });
+  assert.equal(L.parseSideEntry("", ""), null);
+  assert.equal(L.parseSideEntry("abc", "10"), null);
+  assert.equal(L.parseSideEntry("10R:8L", "10"), null);
+});
+
+test("insertDropSet nests drop sets after their parent set; removeSetAt clears orphaned drops", () => {
+  const s1 = { exId: "bench", w: 60, reps: 10, rir: null };
+  const s2 = { exId: "bench", w: 60, reps: 8, rir: null };
+  const d1 = { exId: "bench", w: 45, reps: 8, rir: null };
+  const d2 = { exId: "bench", w: 35, reps: 10, rir: null, warmup: true };
+  // Insert drop set directly after s1 (before s2).
+  let list = L.insertDropSet([s1, s2], 0, d1);
+  assert.equal(list.length, 3);
+  assert.equal(list[1].w, 45);
+  assert.equal(list[1].drop, true);
+  assert.equal(list[2].reps, 8);
+  assert.equal(list[2].drop, undefined);
+  // Adding a second drop set to s1 chains right after d1, before s2, and strips warmup.
+  list = L.insertDropSet(list, 0, d2);
+  assert.deepEqual(list.map((x) => [x.w, !!x.drop, !!x.warmup]), [
+    [60, false, false],
+    [45, true, false],
+    [35, true, false],
+    [60, false, false],
+  ]);
+  // Removing s1 clears drop on d1 since it is now the first set of bench.
+  const afterDel = L.removeSetAt(list, 0);
+  assert.equal(afterDel.length, 3);
+  assert.equal(afterDel[0].w, 45);
+  assert.equal(afterDel[0].drop, undefined);
+  assert.equal(afterDel[1].drop, true);
+});
+
+test("entrySets tags warm-up and drop sets mutually exclusively", () => {
+  const warm = L.entrySets("bench", L.parseSetEntry("10"), "95", "lb", false, { warmup: true });
+  assert.equal(warm[0].warmup, true);
+  assert.equal(warm[0].drop, undefined);
+  const drop = L.entrySets("bench", L.parseSetEntry("8"), "75", "lb", true, { warmup: true, drop: true });
+  assert.equal(drop[0].drop, true);
+  assert.equal(drop[0].warmup, undefined);
+});

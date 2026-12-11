@@ -104,7 +104,9 @@ export function weekCompareLines(c) {
   if (c.protein.now !== null) out.push({ label: "Protein", text: `${n0(c.protein.now)} g a day${diff(c.protein.now, c.protein.prev, "g")}.` });
   if (c.weight.now !== null && c.weight.prev !== null) {
     const d = c.weight.now - c.weight.prev;
-    out.push({ label: "Weight", text: Math.abs(d) < 0.05 ? `7-day average ${n1(c.weight.now)} kg, the same as a week ago.` : `7-day average ${n1(c.weight.now)} kg, ${d < 0 ? "down" : "up"} ${n1(Math.abs(d))} kg (${n1(kgToLb(Math.abs(d)))} lb) since a week ago.` });
+    const nowLb = kgToLb(c.weight.now);
+    const dLb = kgToLb(Math.abs(d));
+    out.push({ label: "Weight", text: dLb < 0.05 ? `7-day average ${n1(nowLb)} lb, the same as a week ago.` : `7-day average ${n1(nowLb)} lb, ${d < 0 ? "down" : "up"} ${n1(dLb)} lb since a week ago.` });
   }
   return out;
 }
@@ -126,7 +128,7 @@ export function biggestWin({ entries = [], weighIns = [], sessions = [], exNames
   const c = weekCompare(entries, weighIns, today);
   if (c.weight.now !== null && c.weight.prev !== null && goalKg > 0 && weightKg > 0 && goalKg !== weightKg) {
     const toward = (c.weight.now - c.weight.prev) * (goalKg < weightKg ? -1 : 1);
-    if (toward >= 0.2) wins.push({ kind: "weight", score: 90 + toward, text: `Your 7-day weight average moved ${n1(toward)} kg (${n1(kgToLb(toward))} lb) toward your goal since a week ago.` });
+    if (toward >= 0.2) wins.push({ kind: "weight", score: 90 + toward, text: `Your 7-day weight average moved ${n1(kgToLb(toward))} lb toward your goal since a week ago.` });
   }
   const totals = dayTotals(entries, thisWeek);
   if (t) {

@@ -1,7 +1,7 @@
 // Weigh-in maths and the CSV import. Every weight here is made up.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sortWeighIns, averageEnding, trend, summary, goalProgress, weightAxis, parseWeighInCsv, daysBetween, validDate, weightProblem } from "../weight.js";
+import { sortWeighIns, averageEnding, trend, summary, goalProgress, weightAxis, parseWeighInCsv, daysBetween, validDate, weightProblem, weightProblemLb } from "../weight.js";
 
 const w = (date, kg) => ({ date, kg });
 // Two weeks: 80.0 down by 0.1 a day, with one day missing.
@@ -118,4 +118,15 @@ test("parseWeighInCsv: the first delimiter wins per line", () => {
   const { rows, skipped } = parseWeighInCsv('date;weight_kg\n"2026-01-05","80.4"\n2026-01-06\t79,9\n2026-01-07,80.1,lunch; late\n');
   assert.deepEqual(rows, [{ date: "2026-01-05", kg: 80.4 }, { date: "2026-01-06", kg: 79.9 }, { date: "2026-01-07", kg: 80.1 }]);
   assert.equal(skipped.length, 0);
+});
+
+test("weightProblemLb checks 66-661 lb and parseWeighInCsv converts weight_lb rows to kg", () => {
+  assert.equal(weightProblemLb(175.4), null);
+  assert.match(weightProblemLb(NaN), /lb/);
+  assert.match(weightProblemLb(20), /between 66 and 661 lb/);
+  const { rows, skipped } = parseWeighInCsv("date,weight_lb\n2026-01-05,176.4\n2026-01-06,40\n");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].date, "2026-01-05");
+  assert.ok(Math.abs(rows[0].kg - 80.014) < 0.01);
+  assert.equal(skipped.length, 1);
 });

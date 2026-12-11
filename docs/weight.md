@@ -20,7 +20,7 @@ Weigh-ins live on the Today tab, under the nutrition tiles: a weight card with t
 
 ## Weigh-ins
 
-A weigh-in is one weight in kg for one local day (store `weighIns`, keyed by the day; shape in [data-flow.md](data-flow.md#store)). There is at most one per day: logging a day that has one replaces it. Weights must be 30-300 kg (the profile's bounds), rounded to 0.1 kg; days in the future are refused. lb is shown beside kg.
+A weigh-in is stored as kg for one local day (store `weighIns`, keyed by the day; shape in [data-flow.md](data-flow.md#store)) and displayed and entered in pounds (lb). There is at most one per day: logging a day that has one replaces it. Weights must be 66-661 lb (30-300 kg, the profile's bounds), rounded to 0.1 lb (stored to 3 decimal kg so typed lb values read back exactly); days in the future are refused.
 
 - **Log weight** (card and history): a day (today by default) and a weight, side by side with a wider gap between the fields. Opened on a day that has one, it edits it and offers Delete, which asks to confirm (naming the day and weight) first; moving it to another day replaces that day's.
 - **History**: every weigh-in, newest first, with the 7-day average on that day. Tap one to edit or delete it.
@@ -38,7 +38,7 @@ An inline SVG: solid grey dots for each weigh-in (`--muted`, so they hold 7:1 in
 
 ## CSV import
 
-From the empty card or the history sheet. One `date,weight_kg` row per line, for example `2026-01-05,80.4`; an optional header row (a first line not starting with a digit), dates as `YYYY-MM-DD` (or `YYYY/MM/DD`), commas, semicolons or tabs (a row split by semicolons or tabs may use a decimal comma, e.g. `2026-01-05;80,4`), quotes, a BOM and Windows line ends are all accepted; blank lines and `#` lines are ignored. Bad rows (not a real date, no weight, a weight outside 30-300 kg) are skipped with their line number; when a day appears twice the later row wins; future days are skipped. A confirm prompt says how many weigh-ins will be added, over which days, how many replace days already logged, and what was skipped. The import adds to the existing weigh-ins (it never clears them), in one transaction.
+From the empty card or the history sheet. One `date,weight_lb` or `date,weight_kg` row per line, for example `2026-01-05,177.2`; an optional header row (a first line not starting with a digit; naming `weight_lb`/`lb` converts to kg), dates as `YYYY-MM-DD` (or `YYYY/MM/DD`), commas, semicolons or tabs (a row split by semicolons or tabs may use a decimal comma, e.g. `2026-01-05;80,4`), quotes, a BOM and Windows line ends are all accepted; blank lines and `#` lines are ignored. Bad rows (not a real date, no weight, a weight outside the valid bounds) are skipped with their line number; when a day appears twice the later row wins; future days are skipped. A confirm prompt says how many weigh-ins will be added, over which days, how many replace days already logged, and what was skipped. The import adds to the existing weigh-ins (it never clears them), in one transaction.
 
 ## MyFitnessPal weights
 

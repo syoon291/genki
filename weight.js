@@ -3,9 +3,10 @@
 // they run under `node --test` as well as in the browser.
 // A weigh-in is { date: "YYYY-MM-DD" (local day), kg, at (ISO time logged) };
 // there is at most one per day, and re-logging a day replaces it.
-import { shiftDay } from "./nutrition.js";
+import { shiftDay, kgToLb, lbToKg } from "./nutrition.js";
 
 export const WEIGHT_RANGE = [30, 300]; // kg, the same bounds as the profile
+export const WEIGHT_RANGE_LB = [66, 661]; // lb equivalent of WEIGHT_RANGE
 export const AVG_DAYS = 7;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -21,6 +22,12 @@ export function validDate(s) {
 export function weightProblem(kg) {
   if (!Number.isFinite(kg)) return "Enter your weight in kg.";
   if (kg < WEIGHT_RANGE[0] || kg > WEIGHT_RANGE[1]) return `Weight must be between ${WEIGHT_RANGE[0]} and ${WEIGHT_RANGE[1]} kg.`;
+  return null;
+}
+
+export function weightProblemLb(lb) {
+  if (!Number.isFinite(lb)) return "Enter your weight in lb.";
+  if (lb < WEIGHT_RANGE_LB[0] || lb > WEIGHT_RANGE_LB[1]) return `Weight must be between ${WEIGHT_RANGE_LB[0]} and ${WEIGHT_RANGE_LB[1]} lb.`;
   return null;
 }
 
@@ -104,14 +111,16 @@ export function weightAxis(values) {
   return { min, max, ticks };
 }
 
-// Parse a weigh-in CSV: one `date,weight_kg` row per line, an optional header
-// row, dates as YYYY-MM-DD (or YYYY/MM/DD). Blank lines and lines starting
-// with # are skipped. Returns { rows: [{ date, kg }] (oldest first, one per
-// day, last row for a day wins), skipped: [{ line, reason }] }.
+// Parse a weigh-in CSV: one `date,weight_lb` or `date,weight_kg` row per line,
+// an optional header row (naming `weight_lb`/`lb` converts to kg), dates as
+// YYYY-MM-DD (or YYYY/MM/DD). Blank lines and lines starting with # are skipped.
+// Returns { rows: [{ date, kg }] (oldest first, one per day, last row for a day
+// wins), skipped: [{ line, reason }] }.
 export function parseWeighInCsv(text) {
   const rows = [], skipped = [];
   const lines = String(text).replace(/^﻿/, "").split(/\r\n|\n|\r/);
   let seenData = false;
+  let inLb = false;
   lines.forEach((raw, i) => {
     const line = raw.trim();
     if (!line || line.startsWith("#")) return;
@@ -119,20 +128,32 @@ export function parseWeighInCsv(text) {
     const delim = line.match(/[,;\t]/)?.[0] ?? ",";
     const cells = line.split(delim).map((c) => c.trim().replace(/^"(.*)"$/, "$1").trim());
     // A header is a first non-blank line that does not start with a digit.
-    if (!seenData) { seenData = true; if (!/^\d/.test(cells[0])) return; }
+    if (!seenData) {
+      seenData = true;
+      if (!/^\d/.test(cells[0])) {
+        if (cells[1] && /\blbs?\b|_lbs?\b/i.test(cells[1])) inLb = true;
+        return;
+      }
+    }
     const n = i + 1;
     if (cells.length < 2) { skipped.push({ line: n, reason: "needs a date and a weight" }); return; }
     const date = cells[0].replace(/\//g, "-");
     if (!validDate(date)) { skipped.push({ line: n, reason: `"${cells[0]}" is not a YYYY-MM-DD date` }); return; }
-    const kg = Number(delim === "," ? cells[1] : cells[1].replace(",", "."));
-    if (cells[1] === "" || weightProblem(kg)) { skipped.push({ line: n, reason: `"${cells[1]}" is not a weight between ${WEIGHT_RANGE[0]} and ${WEIGHT_RANGE[1]} kg` }); return; }
-    rows.push({ date, kg: round1(kg) });
+    const val = Number(delim === "," ? cells[1] : cells[1].replace(",", "."));
+    if (inLb) {
+      if (cells[1] === "" || weightProblemLb(val)) { skipped.push({ line: n, reason: `"${cells[1]}" is not a weight between ${WEIGHT_RANGE_LB[0]} and ${WEIGHT_RANGE_LB[1]} lb` }); return; }
+      rows.push({ date, kg: +lbToKg(val).toFixed(3) });
+    } else {
+      if (cells[1] === "" || weightProblem(val)) { skipped.push({ line: n, reason: `"${cells[1]}" is not a weight between ${WEIGHT_RANGE[0]} and ${WEIGHT_RANGE[1]} kg` }); return; }
+      rows.push({ date, kg: round1(val) });
+    }
   });
   return { rows: sortWeighIns(rows), skipped };
 }
 
 // What a screen reader hears after a weigh-in is saved or deleted: what
 // happened, then the 7-day average now (null when no weigh-ins are left).
-export function weighInMessage(action, avg) {
-  return avg == null ? `${action} No weigh-ins left.` : `${action} 7-day average ${round1(avg)} kg.`;
+export function weighInMessage(action, avg, unit = "lb") {
+  if (avg == null) return `${action} No weigh-ins left.`;
+  return unit === "kg" ? `${action} 7-day average ${round1(avg)} kg.` : `${action} 7-day average ${round1(kgToLb(avg))} lb.`;
 }

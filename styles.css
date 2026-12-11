@@ -568,19 +568,66 @@ fieldset.plain legend { padding: 0; margin-bottom: 6px; }
 .lift-log .card + .card, .lift-log .card + .lift-ex { margin-top: 12px; }
 .lift-draft .sum-row { align-items: center; }
 h3.lift-ex-name { margin: 0; font-size: 17px; color: var(--ink); text-transform: none; letter-spacing: 0; font-weight: 700; }
+.lift-chip { min-height: 34px; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--field-line); background: var(--bg); color: var(--muted); font-size: 12px; font-weight: 700; white-space: nowrap; flex: none; }
+.lift-chip.on { background: var(--accent-soft); color: var(--accent-deep); border-color: transparent; }
+
 .lift-log-sets { list-style: none; margin: 10px 0 0; padding: 0; border-top: 1px solid var(--line); }
-.lift-log-sets li { border-bottom: 1px solid var(--line); }
-.lift-log-set { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 12px; padding: 6px 2px; border: 0; background: none; color: var(--ink); text-align: left; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.lift-log-sets > li { border-bottom: 1px solid var(--line); }
+.lift-swipe-item.is-drop { padding-left: 22px; position: relative; background: var(--surface); }
+.lift-swipe-item.is-drop::before { content: ""; position: absolute; left: 11px; top: 0; bottom: 0; width: 2px; background: var(--line); }
+.lift-swipe { position: relative; overflow: hidden; }
+.lift-swipe-bg { position: absolute; inset: 0; display: flex; justify-content: flex-end; align-items: stretch; background: var(--bad); }
+.lift-swipe-del { min-width: 84px; padding: 0 14px; border: 0; background: var(--bad); color: var(--accent-ink); font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.lift-swipe.will-delete .lift-swipe-del { flex: 1; justify-content: flex-end; padding-right: 20px; }
+.lift-swipe-fg { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; background: var(--surface); touch-action: pan-y; transition: transform .18s cubic-bezier(.2, .8, .2, 1); }
+.lift-swipe.swiping .lift-swipe-fg { transition: none; }
+.lift-swipe-train { border-radius: 12px; }
+.lift-swipe-train .lift-swipe-fg { display: block; }
+.lift-set.is-drop { padding-left: 16px; position: relative; }
+.lift-set.is-drop::before { content: ""; position: absolute; left: 7px; top: 0; bottom: 0; width: 2px; background: var(--line); }
+
+.lift-badge { flex: none; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 8px; border: 0; font-size: 13px; font-weight: 750; font-variant-numeric: tabular-nums; display: grid; place-items: center; }
+.lift-badge.is-working { background: var(--surface-2); color: var(--ink); }
+.lift-badge.is-warmup { background: var(--warn-soft); color: var(--warn); }
+.lift-drop-elbow { flex: none; min-width: 18px; text-align: center; color: var(--muted); font-weight: 700; font-size: 15px; }
+
+.lift-log-set { flex: 1; min-width: 0; min-height: 46px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 2px; border: 0; background: none; color: var(--ink); text-align: left; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .lift-log-set:active { background: var(--surface-2); }
-.lift-log-set .n { min-width: 22px; text-align: center; color: var(--muted); font-weight: 650; }
-.lift-entry { display: grid; grid-template-columns: 1fr 1.6fr auto; gap: 8px; align-items: end; margin-top: 12px; }
+.lift-set-main { min-width: 0; overflow-wrap: anywhere; }
+.lift-tag { flex: none; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 99px; letter-spacing: .01em; white-space: nowrap; }
+.lift-tag.warmup { background: var(--warn-soft); color: var(--warn); }
+.lift-tag.working { background: var(--surface-2); color: var(--muted); }
+.lift-tag.drop { background: var(--accent-soft); color: var(--accent-deep); }
+
+.lift-drop-trig { flex: none; display: inline-flex; align-items: center; gap: 2px; min-height: 36px; padding: 4px 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); font-size: 12px; font-weight: 650; }
+.lift-drop-trig svg { width: 14px; height: 14px; stroke-width: 2.2; transition: transform .16s ease; }
+.lift-drop-trig.open { background: var(--accent-soft); color: var(--accent-deep); border-color: transparent; }
+.lift-drop-trig.open svg { transform: rotate(180deg); }
+
+.lift-drop-drawer { padding: 8px 0 10px 22px; position: relative; background: var(--surface); }
+.lift-drop-drawer::before { content: ""; position: absolute; left: 11px; top: 0; bottom: 0; width: 2px; background: var(--accent); }
+.lift-drop-form { display: grid; grid-template-columns: auto 1fr 1fr auto; gap: 6px; align-items: end; }
+.lift-drop-form.is-lr { grid-template-columns: auto 1.1fr .8fr .8fr auto; }
+.lift-drop-form .lift-drop-elbow { align-self: center; padding-top: 14px; }
+.lift-drop-form .lift-in input { min-height: 42px; padding: 6px 8px; font-size: 15px; }
+.lift-drop-form .lift-add { min-height: 42px; padding: 6px 12px; font-size: 14px; }
+
+.lift-kind-bar { display: inline-grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 12px; padding: 3px; border-radius: 12px; background: var(--surface-2); }
+.lift-kind-btn { min-height: 34px; padding: 4px 12px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 650; }
+.lift-kind-btn[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+.lift-kind-btn[data-val="warmup"][aria-pressed="true"] { background: var(--warn-soft); color: var(--warn); box-shadow: none; }
+
+.lift-entry { display: grid; grid-template-columns: 1fr 1.6fr auto; gap: 8px; align-items: end; margin-top: 8px; }
+.lift-entry.lift-entry-lr { grid-template-columns: 1.05fr .85fr .85fr auto; gap: 6px; }
 .lift-in { display: grid; gap: 3px; min-width: 0; }
-.lift-in > span { font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding-left: 2px; }
+.lift-in > span { font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding-left: 2px; white-space: nowrap; }
 .lift-in input { width: 100%; min-width: 0; min-height: 46px; padding: 8px 10px; font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; background: var(--bg); border: 1px solid var(--field-line); border-radius: 12px; color: var(--ink); }
+.lift-entry-lr .lift-in input { padding: 8px 7px; font-size: 16px; }
 .lift-in input::placeholder { color: color-mix(in srgb, var(--muted) 75%, transparent); font-weight: 500; font-size: 15px; }
 .lift-in input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
 .lift-in input[aria-invalid="true"] { border-color: var(--bad); border-width: 2px; }
-.lift-add { width: auto; min-height: 46px; padding: 8px 18px; }
+.lift-add { width: auto; min-height: 46px; padding: 8px 16px; }
+.lift-entry-lr .lift-add { padding: 8px 12px; }
 .lift-log-ex .lift-row { align-items: center; margin-top: 2px; }
 .lift-add-ex { margin-top: 12px; }
 .lift-empty { margin: 10px 2px 0; }
@@ -592,7 +639,19 @@ h3.lift-ex-name { margin: 0; font-size: 17px; color: var(--ink); text-transform:
 .lift-pick { margin-top: 6px; }
 .lift-pick .result { min-height: 48px; }
 .lift-none { padding: 14px; }
-.lift-edit .grid2 { margin-top: 12px; }
+.lift-edit .grid2 { margin-top: 4px; }
 .lift-edit .btn { margin-top: 10px; }
+.lift-type-seg.cols3 { grid-template-columns: repeat(3, 1fr); }
 .lift-today-line { margin: 0 0 12px; font-weight: 600; overflow-wrap: anywhere; }
 .lift-today .link-btn { display: block; margin-top: 6px; }
+
+@media (max-width: 359px) {
+  .lift-drop-form { grid-template-columns: auto 1fr 1fr auto; gap: 4px; }
+  .lift-drop-form.is-lr { grid-template-columns: auto 1fr .75fr .75fr auto; gap: 4px; }
+  .lift-drop-form .lift-add { padding: 6px 8px; font-size: 13px; }
+  .lift-entry-lr .lift-add { padding: 8px 10px; font-size: 14px; }
+  .lift-tag { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lift-swipe-fg, .lift-drop-trig svg { transition: none; }
+}
