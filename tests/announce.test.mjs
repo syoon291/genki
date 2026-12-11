@@ -18,7 +18,8 @@ test("dayTotalsMessage: without a profile, only what was eaten", () => {
 });
 
 test("weighInMessage: the 7-day average after the change, or none left", () => {
-  assert.equal(weighInMessage("Weigh-in saved: 70.2 kg on Jan 5.", 70.46), "Weigh-in saved: 70.2 kg on Jan 5. 7-day average 70.5 kg.");
+  assert.equal(weighInMessage("Weigh-in saved: 154.8 lb on Jan 5.", 70.46), "Weigh-in saved: 154.8 lb on Jan 5. 7-day average 155.3 lb.");
+  assert.equal(weighInMessage("Weigh-in saved: 70.2 kg on Jan 5.", 70.46, "kg"), "Weigh-in saved: 70.2 kg on Jan 5. 7-day average 70.5 kg.");
   assert.equal(weighInMessage("Weigh-in on Jan 5 deleted.", null), "Weigh-in on Jan 5 deleted. No weigh-ins left.");
 });
 

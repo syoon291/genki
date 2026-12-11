@@ -4,7 +4,7 @@
 // and recipes, and the Today
 // tab's tiles. Targets maths lives in nutrition.js, search in foods.js.
 import * as db from "./db.js";
-import { ACTIVITY, DEFAULT_DEFICIT, MACRO_LIMITS, DEFAULT_PROTEIN_PER_KG, MAX_DEFICIT, PROTEIN_RANGE, MEALS, profileProblems, targets, projection, dayKey, shiftDay, byMeal, sumEntries, entryNutrients, kgToLb, mealForHour, parseWeeklyCsv, dayTotalsMessage, weekDays, pctOfTargets } from "./nutrition.js";
+import { ACTIVITY, DEFAULT_DEFICIT, MACRO_LIMITS, DEFAULT_PROTEIN_PER_KG, MAX_DEFICIT, PROTEIN_RANGE, MEALS, profileProblems, targets, projection, dayKey, shiftDay, byMeal, sumEntries, entryNutrients, kgToLb, lbToKg, mealForHour, parseWeeklyCsv, dayTotalsMessage, weekDays, pctOfTargets } from "./nutrition.js";
 import { SOURCES, EXTRAS, extrasOf, fromTableRow, fromMyFood, searchFoods, makeEntry, scaleNutrients, recentLogged, pairedFoods, foodLogKey, servingSizes, itemFromEntry, itemsTotal, mealEntries, recipePerServing, parseMyFoodsFile, planMyFoodsImport } from "./foods.js";
 import { exerciseLine } from "./trackers-view.js";
 import { esc, int, dec1, newId, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn, backBtn, singleFlight, offerUndo } from "./ui.js";
@@ -202,16 +202,23 @@ async function repeatPrevious() {
 function readProfile(form) {
   const fd = new FormData(form);
   const num = (k) => { const v = String(fd.get(k) ?? "").trim(); return v === "" ? null : Number(v); };
+  const toKg = (lb) => (lb === null || !Number.isFinite(lb) ? null : +lbToKg(lb).toFixed(3));
+  const pLb = num("proteinPerLb");
+  const proteinPerKg = pLb === null || !Number.isFinite(pLb)
+    ? null
+    : pLb >= 0.7 && pLb <= 1.0
+      ? Math.min(PROTEIN_RANGE[1], Math.max(PROTEIN_RANGE[0], +(kgToLb(pLb)).toFixed(2)))
+      : +(kgToLb(pLb)).toFixed(2);
   return {
     sex: fd.get("sex") || null,
     birthYear: num("birthYear"),
     heightCm: num("heightCm"),
-    weightKg: num("weightKg"),
+    weightKg: toKg(num("weightLb")),
     activity: fd.get("activity") || null,
-    goalKg: num("goalKg"),
+    goalKg: toKg(num("goalLb")),
     targetDate: String(fd.get("targetDate") ?? "") || null,
     deficit: num("deficit"),
-    proteinPerKg: num("proteinPerKg"),
+    proteinPerKg,
     ...readMacros(fd, num),
   };
 }
@@ -238,7 +245,7 @@ function profilePreview(p) {
   let projLine = "";
   if (proj) {
     const vs = proj.onTrack === null ? "" : proj.onTrack ? " That is on or before your target date." : ` That is after your target date (${esc(fmtDate(p.targetDate))}); a bigger deficit or a later date closes the gap.`;
-    projLine = `<p class="small">At this pace you lose ${dec1(proj.kgToGo)} kg by about <strong>${esc(fmtDate(proj.date))}</strong>.${vs}</p>`;
+    projLine = `<p class="small">At this pace you lose ${dec1(kgToLb(proj.kgToGo))} lb by about <strong>${esc(fmtDate(proj.date))}</strong>.${vs}</p>`;
   } else if (p.goalKg && p.goalKg >= p.weightKg) {
     projLine = `<p class="small muted">Your goal weight is not below your current weight, so there is no date to project.</p>`;
   }
@@ -287,7 +294,7 @@ function syncMacroFields(form, edited) {
   panelEl().querySelector("#protein-g").textContent = f.proteinG ?? "–";
 }
 
-const lbHint = (kg) => (kg > 0 ? `${dec1(kgToLb(kg))} lb` : "");
+const kgToLbInput = (kg) => (kg === null || kg === undefined ? "" : String(Math.round(kgToLb(kg) * 10) / 10));
 
 async function openProfile() {
   const saved = await loadProfile();
@@ -309,16 +316,16 @@ async function openProfile() {
         <label class="field"><span>Height (cm)</span><input name="heightCm" type="number" inputmode="decimal" step="0.1" value="${v(p.heightCm)}"></label>
       </div>
       <div class="grid2">
-        <label class="field"><span>Weight (kg)</span><input name="weightKg" type="number" inputmode="decimal" step="0.1" value="${v(p.weightKg)}"><small class="hint" data-lb="weightKg">${lbHint(p.weightKg)}</small>${weighInsNote}</label>
-        <label class="field"><span>Goal weight (kg)</span><input name="goalKg" type="number" inputmode="decimal" step="0.1" value="${v(p.goalKg)}"><small class="hint" data-lb="goalKg">${lbHint(p.goalKg)}</small></label>
+        <label class="field"><span>Weight (lb)</span><input name="weightLb" type="number" inputmode="decimal" step="0.1" value="${esc(kgToLbInput(p.weightKg))}">${weighInsNote}</label>
+        <label class="field"><span>Goal weight (lb)</span><input name="goalLb" type="number" inputmode="decimal" step="0.1" value="${esc(kgToLbInput(p.goalKg))}"></label>
       </div>
       <label class="field"><span>Activity</span><select name="activity">
         ${Object.entries(ACTIVITY).map(([k, a]) => `<option value="${k}" ${p.activity === k ? "selected" : ""}>${a.label}: ${a.hint}</option>`).join("")}
       </select></label>
       <label class="field"><span>Target date (optional)</span><input name="targetDate" type="date" value="${v(p.targetDate)}"></label>
       <div class="grid2">
-        <label class="field"><span>Daily deficit (kcal)</span><input name="deficit" type="number" inputmode="numeric" min="0" max="${MAX_DEFICIT}" step="50" value="${v(p.deficit)}"><small class="hint">500 ≈ 0.45 kg a week</small></label>
-        <label class="field"><span>Protein (g per kg)</span><input name="proteinPerKg" type="number" inputmode="decimal" min="${PROTEIN_RANGE[0]}" max="${PROTEIN_RANGE[1]}" step="0.1" value="${v(p.proteinPerKg)}"><small class="hint">${PROTEIN_RANGE[0]}-${PROTEIN_RANGE[1]} keeps muscle on a cut</small></label>
+        <label class="field"><span>Daily deficit (kcal)</span><input name="deficit" type="number" inputmode="numeric" min="0" max="${MAX_DEFICIT}" step="50" value="${v(p.deficit)}"><small class="hint">500 ≈ 1 lb a week</small></label>
+        <label class="field"><span>Protein (g per lb)</span><input name="proteinPerLb" type="number" inputmode="decimal" min="0.7" max="1.0" step="0.05" value="${p.proteinPerKg == null ? "" : esc(+(lbToKg(p.proteinPerKg)).toFixed(2))}"><small class="hint">0.7-1.0 keeps muscle on a cut</small></label>
       </div>
       <fieldset class="macro-set"><legend>Carbs and fat</legend>
         <p class="hint">Set them as a share of calories or in grams; the other column follows. As a share, the grams move with your calorie target.</p>
@@ -355,8 +362,6 @@ async function openProfile() {
       syncMacroFields(form, name);
       const np = readProfile(form);
       panelEl().querySelector("#profile-preview").innerHTML = profilePreview(np);
-      const lb = e.target.name && panelEl().querySelector(`[data-lb="${e.target.name}"]`);
-      if (lb) lb.textContent = lbHint(np[e.target.name]);
     },
     submit: async (form) => {
       const np = readProfile(form);

@@ -26,17 +26,20 @@ let sub = "log";       // "log" | "progress" | "settings" | "train" | "plan"; re
 let day = L.localDayKey(); // the day the log shows (YYYY-MM-DD, local); resets to today on reload
 const pending = {};    // day -> exercise ids on screen with no set (just added, or last set deleted); not stored, dropped on leaving the day
 const adding = new Set(); // "day|exId" of cards whose Add is still writing: a second tap or Enter is dropped
+const entryKind = {};  // exId -> "working" | "warmup" for the card's next added set
+const lrMode = {};     // exId -> boolean override for Left/Right side rep entry
+let openDrop = null;   // { day, i } of the set whose drop-set dropdown is open
 let earlierShown = 10; // how many earlier days the log lists
 let lastSaved = null;  // summary card after finishing a session
 let note = null;       // { text, tone } for the Plan tab's status line, shown once
 
 async function load() {
-  const [plan, next, draft, unit, form, focus, liftlog, sessions, exercises] = await Promise.all([
-    db.getMeta(META.plan, null), db.getMeta(META.next, 0), db.getMeta(META.draft, null), db.getMeta(META.unit, "kg"),
+  const [plan, next, draft, form, focus, liftlog, sessions, exercises] = await Promise.all([
+    db.getMeta(META.plan, null), db.getMeta(META.next, 0), db.getMeta(META.draft, null),
     db.getMeta(META.form, null), db.getMeta(META.focus, null), db.getMeta(META.liftlog, null), db.getAll("workouts"), db.getAll("exercises"),
   ]);
   const names = Object.fromEntries(exercises.map((e) => [e.id, e.name]));
-  S = { plan, next, draft, unit: L.UNITS.includes(unit) ? unit : "kg", form: { ...DEFAULT_FORM, ...(form || {}) }, focus, liftlog, sessions, names };
+  S = { plan, next, draft, unit: "lb", form: { ...DEFAULT_FORM, ...(form || {}) }, focus, liftlog, sessions, names };
   return S;
 }
 
@@ -57,7 +60,7 @@ function toggles(act, value, opts, label, extra = "") {
 // ---------- the tab ----------
 
 const SUBS = ["log", "progress", "settings", "train", "plan"];
-const TITLES = { progress: "Progress & records", settings: "Units, export & import", train: "Plans & programs", plan: "Plans & programs" };
+const TITLES = { progress: "Progress & records", settings: "Export & import", train: "Plans & programs", plan: "Plans & programs" };
 
 export async function workoutsView() {
   await load();
@@ -88,7 +91,7 @@ export function showLog() { sub = "log"; }
 // Show another day. Empty cards (no sets) belong to the day they were on screen
 // for, so leaving it drops them.
 function goDay(key) {
-  if (key !== day) delete pending[day];
+  if (key !== day) { delete pending[day]; openDrop = null; }
   day = key;
 }
 
@@ -102,11 +105,37 @@ function dayTitle(key) {
 
 const logRec = () => S.sessions.find((s) => s.id === L.logId(day)) || null;
 const shownW = (kg) => L.fmtLoad(kg, S.unit);
-// One set for a list: "60 kg × 8", "BW × 10", "12 reps" (no weight).
+// Human-readable reps for the day log rows: "10L / 9R" for two-sided sets.
+function displayReps(x) {
+  if (x.repsL != null && x.repsR != null) {
+    const extra = x.extra ? `+${x.extra}` : "";
+    const hard = x.hard ? "H" : "";
+    return `${x.repsL}L / ${x.repsR}R${extra}${hard}`;
+  }
+  return L.formatReps({ ...x, drop: false });
+}
+// Load + reps without set-type suffix (badges show Warm-up / Working / Drop).
+function setLoadText(x) {
+  const reps = displayReps(x);
+  if (x.bw) return `BW${x.w ? ` + ${shownW(x.w)} ${u()}` : ""} × ${reps}`;
+  return x.w > 0 ? `${shownW(x.w)} ${u()} × ${reps}` : `${reps} reps`;
+}
+// One set for a label/summary: "135 lb × 8", "135 lb × 10L / 9R", "BW × 10".
 function setText(x) {
-  if (x.bw) return `BW${x.w ? ` + ${shownW(x.w)} ${u()}` : ""} × ${L.formatReps({ ...x, drop: false })}${x.drop ? " (drop)" : ""}`;
-  const reps = L.formatReps({ ...x, drop: false });
-  return `${x.w > 0 ? `${shownW(x.w)} ${u()} × ${reps}` : `${reps} reps`}${x.drop ? " (drop)" : ""}`;
+  const tag = x.drop ? " (drop)" : x.warmup ? " (warm-up)" : "";
+  return `${setLoadText(x)}${tag}`;
+}
+function isCardLR(exId, mine = [], last = null) {
+  if (exId in lrMode) return lrMode[exId];
+  return L.isUnilateral(exId, S.names)
+    || mine.some((r) => r.x.repsL != null && r.x.repsR != null)
+    || !!(last && last.sets.some((x) => x.repsL != null && x.repsR != null));
+}
+function suggestedDropLb(wKg) {
+  if (!(wKg > 0)) return "";
+  const lb = wKg * L.LB_PER_KG;
+  const reduced = Math.max(5, Math.round((lb * 0.8) / 5) * 5);
+  return String(reduced < lb ? reduced : Math.max(0, Math.round((lb - 5) / 5) * 5));
 }
 
 function viewLog() {
@@ -118,10 +147,11 @@ function viewLog() {
   const order = L.logCardOrder(sets, pending[day]);
   const allSets = [...sets, ...others.flatMap((s) => s.sets)];
   const nEx = new Set(allSets.map((x) => x.exId)).size;
+  const warmups = allSets.filter((x) => x.warmup).length;
   const vol = allSets.reduce((a, x) => a + L.setLoad(x), 0);
   const summary = allSets.length ? `<div class="card summary lift-sum">
       <div class="sum-row">
-        <div><span class="stat-label">Sets</span><span class="sum-big">${allSets.length}</span><span class="muted"> · ${plural(nEx, "exercise")}</span></div>
+        <div><span class="stat-label">Sets</span><span class="sum-big">${allSets.length}</span><span class="muted"> · ${plural(nEx, "exercise")}${warmups ? ` · ${warmups} warm-up` : ""}</span></div>
         <div class="right"><span class="stat-label">Moved</span><span class="sum-big">${fmtBig(vol)}</span><span class="muted"> ${u()}</span></div>
       </div>
     </div>` : "";
@@ -149,7 +179,7 @@ function viewLog() {
     ${earlier.length > earlierShown ? `<button type="button" class="link-btn" data-act="lift-more-days">Show more days</button>` : ""}` : ""}
     <ul class="entries lift-more">
       ${moreRow("progress", "Progress & records", "Strength trend, PRs, weekly volume, history")}
-      ${moreRow("settings", "Units, export & import", `Weights in ${u()} · CSV, Liftlog, workout history`)}
+      ${moreRow("settings", "Export & import", `Weights in ${u()} · CSV, Liftlog, workout history`)}
       ${moreRow("plans", "Plans & programs", S.plan ? `Your plan: ${S.plan.split}` : "Plan generator, Train, volume check")}
     </ul>
   </div>`;
@@ -162,8 +192,9 @@ function moreRow(val, label, hint) {
   </button></li>`;
 }
 
-// One exercise of the day log: its sets (tap one to change or delete it), the
-// entry row (weight, reps or "3x10 @ 135") and "Add set" (same as the last one).
+// One exercise of the day log: its sets (swipe left to delete, tap to edit,
+// tap badge to switch Warm-up/Working, tap Drop to expand an indented drop-set
+// entry row), the entry row (weight in lb, reps or L/R reps) and "Add set".
 function logCard(exId, daySets) {
   const name = exName(exId);
   const mine = daySets.map((x, i) => ({ x, i })).filter((r) => r.x.exId === exId);
@@ -171,18 +202,74 @@ function logCard(exId, daySets) {
   const last = before[before.length - 1];
   const lastSet = mine.length ? mine[mine.length - 1].x : last ? last.sets[last.sets.length - 1] : null;
   const wVal = lastSet && lastSet.w > 0 && !lastSet.bw ? shownW(lastSet.w) : "";
+  const unilateral = isCardLR(exId, mine, last);
+  const kind = entryKind[exId] || "working";
   const fid = `lift-f-${esc(exId)}`;
+  let workNum = 0;
+  const setRows = mine.map((r) => {
+    const isDrop = !!r.x.drop;
+    const isWarm = !!r.x.warmup && !isDrop;
+    if (!isDrop && !isWarm) workNum++;
+    const label = isDrop ? "Drop" : isWarm ? "Warm-up" : "Working";
+    const dropOpen = openDrop && openDrop.day === day && openDrop.i === r.i;
+    const badge = isDrop
+      ? `<span class="lift-drop-elbow" aria-hidden="true">↳</span>`
+      : `<button type="button" class="lift-badge${isWarm ? " is-warmup" : " is-working"}" data-act="lift-set-kind" data-i="${r.i}" aria-label="${isWarm ? "Warm-up set. Switch to working set" : `Working set ${workNum}. Switch to warm-up set`}" title="Tap to switch Warm-up / Working">${isWarm ? "W" : workNum}</button>`;
+    const dropBtn = !isWarm
+      ? `<button type="button" class="lift-drop-trig${dropOpen ? " open" : ""}" data-act="lift-drop-toggle" data-i="${r.i}" aria-expanded="${!!dropOpen}" aria-label="${dropOpen ? "Close" : "Add"} drop set after ${esc(setText(r.x))}"><span>Drop</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>`
+      : "";
+    const dropPh = suggestedDropLb(r.x.w);
+    const drawer = dropOpen ? `<li class="lift-drop-drawer">
+      <form class="lift-drop-form${unilateral ? " is-lr" : ""}" data-lift-form="${esc(exId)}" data-lift-drop="${r.i}"${unilateral ? ' data-lr="1"' : ""} novalidate>
+        <span class="lift-drop-elbow" aria-hidden="true">↳</span>
+        <label class="lift-in"><span>Drop ${u()}</span><input name="w" inputmode="decimal" autocomplete="off" value="${esc(dropPh)}" placeholder="—" aria-label="${esc(name)} drop set weight (${u()})"></label>
+        ${unilateral
+          ? `<label class="lift-in"><span>L</span><input name="repsL" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="8" aria-label="${esc(name)} drop set left reps"></label>
+             <label class="lift-in"><span>R</span><input name="repsR" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="8" aria-label="${esc(name)} drop set right reps"></label>`
+          : `<label class="lift-in"><span>Reps</span><input name="reps" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="8" aria-label="${esc(name)} drop set reps"></label>`}
+        <button type="submit" class="btn lift-add">Add</button>
+      </form>
+    </li>` : "";
+    return `<li class="lift-swipe-item${isDrop ? " is-drop" : ""}">
+      <div class="lift-swipe" data-swipe-set data-swipe-kind="log" data-i="${r.i}">
+        <div class="lift-swipe-bg"><button type="button" class="lift-swipe-del" data-act="lift-set-del" data-i="${r.i}" tabindex="-1">Delete</button></div>
+        <div class="lift-swipe-fg">
+          ${badge}
+          <button type="button" class="lift-log-set" data-act="lift-set-edit" data-i="${r.i}" aria-label="${label} set: ${esc(setLoadText(r.x))}. Change or delete">
+            <span class="lift-set-main">${esc(setLoadText(r.x))}</span>
+            <span class="lift-tag ${isDrop ? "drop" : isWarm ? "warmup" : "working"}">${label}</span>
+          </button>
+          ${dropBtn}
+        </div>
+      </div>
+    </li>${drawer}`;
+  }).join("");
+  const lastL = lastSet?.repsL ?? lastSet?.reps ?? 10;
+  const lastR = lastSet?.repsR ?? lastSet?.reps ?? 10;
+  const entryForm = unilateral
+    ? `<form class="lift-entry lift-entry-lr" data-lift-form="${esc(exId)}" data-lr="1" novalidate>
+        <label class="lift-in"><span>${u()}</span><input name="w" inputmode="decimal" autocomplete="off" value="${esc(wVal)}" placeholder="—" aria-label="${esc(name)} weight (${u()})"></label>
+        <label class="lift-in"><span>L reps</span><input name="repsL" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="${esc(lastL)}" aria-label="${esc(name)} left side reps" aria-describedby="${fid}"></label>
+        <label class="lift-in"><span>R reps</span><input name="repsR" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="${esc(lastR)}" aria-label="${esc(name)} right side reps" aria-describedby="${fid}"></label>
+        <button type="submit" class="btn lift-add">Add</button>
+      </form>`
+    : `<form class="lift-entry" data-lift-form="${esc(exId)}" novalidate>
+        <label class="lift-in"><span>${u()}</span><input name="w" inputmode="decimal" autocomplete="off" value="${esc(wVal)}" placeholder="—" aria-label="${esc(name)} weight (${u()})"></label>
+        <label class="lift-in reps"><span>Reps</span><input name="reps" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="${lastSet ? esc(L.formatReps({ ...lastSet, drop: false })) : "10"} or 3x10" aria-label="${esc(name)} reps" aria-describedby="${fid}"></label>
+        <button type="submit" class="btn lift-add">Add</button>
+      </form>`;
   return `<section class="card lift-ex lift-log-ex" data-ex="${esc(exId)}">
-    <div class="lift-ex-head"><div><h3 class="lift-ex-name">${esc(name)}</h3>${last ? `<span class="hint">Last (${esc(date(last.date))}): ${last.sets.map((x) => esc(L.fmtSet(x, u(), L.BY_ID[exId]))).join(", ")}</span>` : ""}</div></div>
-    ${mine.length ? `<ol class="lift-log-sets">${mine.map((r, n) => `<li><button type="button" class="lift-log-set" data-act="lift-set-edit" data-i="${r.i}" aria-label="Set ${n + 1}: ${esc(setText(r.x))}. Change or delete">
-      <span class="n">${n + 1}</span><span>${esc(setText(r.x))}</span>
-    </button></li>`).join("")}</ol>` : ""}
-    <form class="lift-entry" data-lift-form="${esc(exId)}" novalidate>
-      <label class="lift-in"><span>${u()}</span><input name="w" inputmode="decimal" autocomplete="off" value="${esc(wVal)}" placeholder="—" aria-label="${esc(name)} weight (${u()})"></label>
-      <label class="lift-in reps"><span>Reps</span><input name="reps" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="${lastSet ? esc(L.formatReps({ ...lastSet, drop: false })) : "10"} or 3x10" aria-label="${esc(name)} reps" aria-describedby="${fid}"></label>
-      <button type="submit" class="btn lift-add">Add</button>
-    </form>
-    <p class="hint lift-notation" id="${fid}">One set (8, 7.4H) or several: 3x10, 3x10 @ 135.</p>
+    <div class="lift-ex-head">
+      <div><h3 class="lift-ex-name">${esc(name)}</h3>${last ? `<span class="hint">Last (${esc(date(last.date))}): ${last.sets.map((x) => esc(L.fmtSet(x, u(), L.BY_ID[exId]))).join(", ")}</span>` : ""}</div>
+      <button type="button" class="lift-chip${unilateral ? " on" : ""}" data-act="lift-lr-toggle" data-ex="${esc(exId)}" aria-pressed="${unilateral}" title="Log left and right sides separately">L / R</button>
+    </div>
+    ${mine.length ? `<ol class="lift-log-sets">${setRows}</ol>` : ""}
+    <div class="lift-kind-bar" role="group" aria-label="${esc(name)} set type">
+      <button type="button" class="lift-kind-btn" data-act="lift-kind" data-ex="${esc(exId)}" data-val="warmup" aria-pressed="${kind === "warmup"}">Warm-up</button>
+      <button type="button" class="lift-kind-btn" data-act="lift-kind" data-ex="${esc(exId)}" data-val="working" aria-pressed="${kind === "working"}">Working</button>
+    </div>
+    ${entryForm}
+    <p class="hint lift-notation" id="${fid}">${unilateral ? "Enter left and right reps (or one side). Swipe a set left to delete." : "One set (8, 7.4H) or several: 3x10, 3x10 @ 135. Swipe a set left to delete."}</p>
     <div class="lift-row">
       ${mine.length ? `<button type="button" class="link-btn" data-act="lift-same" data-ex="${esc(exId)}">+ Add set (${esc(setText(mine[mine.length - 1].x))})</button>` : "<span></span>"}
       <button type="button" class="link-btn muted" data-act="lift-remove-ex" data-ex="${esc(exId)}">Remove</button>
@@ -293,8 +380,10 @@ function entryCard(e, ei) {
   const slot = e.slot;
   const h = L.history(S.sessions, e.exId);
   const last = h[h.length - 1];
-  const sug = L.suggest(e.exId, slot, S.sessions);
+  const sug = L.suggest(e.exId, slot, S.sessions, S.unit);
   const alts = ex.p ? L.candidates(ex.p, S.plan.equip) : [];
+  const unilateral = L.isUnilateral(e.exId, S.names);
+  let workNum = 0;
   return `<div class="card lift-ex" data-entry="${ei}">
     <div class="lift-ex-head">
       <div><strong class="lift-ex-name">${esc(ex.name)}</strong><span class="hint">${esc(slot.sets)} × ${esc(slot.lo)}–${esc(slot.hi)} reps · ${esc(slot.rir)} in reserve · rest ${dur(slot.rest)}</span></div>
@@ -305,19 +394,33 @@ function entryCard(e, ei) {
       <span><strong>Try:</strong> ${sug.w != null && ex.inc ? `${fmtW(sug.w, ex)} ${u()} × ${esc(sug.reps)}` : `${esc(sug.reps)} reps`}. ${esc(sug.why)}</span>
     </div>
     <div class="lift-sets">
-      <div class="lift-set head" aria-hidden="true"><span>Set</span><span>${ex.inc ? u() : `+${u()}`}</span><span>Reps</span><span>RIR</span><span></span></div>
-      ${e.sets.map((x, si) => `<div class="lift-set${x.done ? " done" : ""}" data-set="${si}">
-        <span class="n">${si + 1}</span>
-        <input inputmode="decimal" aria-label="Set ${si + 1} weight (${u()})" data-f="w" value="${esc(x.w)}" placeholder="${sug.w != null ? fmtW(sug.w, ex) : "0"}">
-        <input inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Set ${si + 1} reps" aria-describedby="lift-notation-${ei}" data-f="reps" value="${esc(x.reps)}" placeholder="${esc(sug.reps)}"${repsBad(x.reps) ? ' aria-invalid="true"' : ""}>
-        <input inputmode="numeric" aria-label="Set ${si + 1} reps in reserve" data-f="rir" value="${esc(x.rir)}" placeholder="${slot.rir}">
-        <button type="button" class="lift-check" data-act="lift-done" aria-label="Set ${si + 1} done" aria-pressed="${!!x.done}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
-      </div>`).join("")}
+      <div class="lift-set head" aria-hidden="true"><span>Set</span><span>${ex.inc ? u() : `+${u()}`}</span><span>${unilateral ? "L / R" : "Reps"}</span><span>RIR</span><span></span></div>
+      ${e.sets.map((x, si) => {
+        const isDrop = !!x.drop;
+        const isWarm = !!x.warmup && !isDrop;
+        if (!isDrop && !isWarm) workNum++;
+        const canSwipe = e.sets.length > 1;
+        const row = `<div class="lift-set${x.done ? " done" : ""}${isDrop ? " is-drop" : ""}" data-set="${si}">
+          ${isDrop
+            ? `<span class="n lift-drop-elbow" aria-label="Drop set">↳</span>`
+            : `<button type="button" class="n lift-badge${isWarm ? " is-warmup" : " is-working"}" data-act="lift-train-kind" aria-label="${isWarm ? "Warm-up set. Switch to working" : `Working set ${workNum}. Switch to warm-up`}">${isWarm ? "W" : workNum}</button>`}
+          <input inputmode="decimal" aria-label="Set ${si + 1} weight (${u()})" data-f="w" value="${esc(x.w)}" placeholder="${sug.w != null ? fmtW(sug.w, ex) : "0"}">
+          <input inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Set ${si + 1} reps" aria-describedby="lift-notation-${ei}" data-f="reps" value="${esc(x.reps)}" placeholder="${unilateral ? `${esc(sug.reps)}R:${esc(sug.reps)}L` : esc(sug.reps)}"${repsBad(x.reps) ? ' aria-invalid="true"' : ""}>
+          <input inputmode="numeric" aria-label="Set ${si + 1} reps in reserve" data-f="rir" value="${esc(x.rir)}" placeholder="${slot.rir}">
+          <button type="button" class="lift-check" data-act="lift-done" aria-label="Set ${si + 1} done" aria-pressed="${!!x.done}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+        </div>`;
+        if (!canSwipe) return row;
+        return `<div class="lift-swipe lift-swipe-train" data-swipe-set data-swipe-kind="train" data-entry="${ei}" data-set="${si}">
+          <div class="lift-swipe-bg"><button type="button" class="lift-swipe-del" data-act="lift-train-del" data-entry="${ei}" data-set="${si}" tabindex="-1">Delete</button></div>
+          <div class="lift-swipe-fg">${row}</div>
+        </div>`;
+      }).join("")}
     </div>
-    <p class="hint lift-notation" id="lift-notation-${ei}">Reps: 7.4 is 7 and 0.4 of the next · H hard (7.4H) · +1 extra · R or L one side (10R:7L each side) · d before a drop set (d6).</p>
+    <p class="hint lift-notation" id="lift-notation-${ei}">Tap a set badge to mark Warm-up (W) or Working. Swipe a row left to delete.</p>
     <div class="lift-row">
       <button type="button" class="link-btn" data-act="lift-add-set">+ Add set</button>
-      ${e.sets.length > 1 ? `<button type="button" class="link-btn muted" data-act="lift-remove-set">Remove last set</button>` : ""}
+      <button type="button" class="link-btn" data-act="lift-add-drop">+ Drop set</button>
+      ${e.sets.length > 1 ? `<button type="button" class="link-btn muted" data-act="lift-remove-set">Remove last</button>` : ""}
     </div>
   </div>`;
 }
@@ -532,16 +635,15 @@ function viewPlan() {
       <p class="small lift-note">${!under.length && !over.length ? "Every muscle lands in the 10-20 range." : `${under.length ? `Under 10 sets: <strong>${under.join(", ")}</strong>. Fine for maintenance; add a set or two where you want growth. ` : ""}${over.length ? `Over 20 sets: <strong>${over.join(", ")}</strong>. Watch recovery.` : ""}`}</p>
     </div>
 
-    <p class="hint">Weight unit, CSV export and imports: Workout log › Units, export &amp; import.</p>`;
+    <p class="hint">CSV export and imports: Workout log › Export &amp; import.</p>`;
 }
 
-// ---------- Units, export & import ----------
+// ---------- Export & import ----------
 
 function viewSettings() {
   const n = S.sessions.length;
   return `<div class="card form">
-      <div class="field"><span>Weight unit</span>${toggles("lift-unit", S.unit, [["kg", "Kilograms"], ["lb", "Pounds"]], "Weight unit")}</div>
-      <p class="hint">Stored in kg, shown in your unit. Switching never changes your data.</p>
+      <p class="hint">All weights are shown in pounds (lb) and stored losslessly for backups and imports.</p>
       <div class="foot-actions tight">
         <button type="button" class="btn ghost" data-act="lift-csv" ${n ? "" : "disabled"}>Export CSV</button>
         <button type="button" class="btn ghost" data-act="lift-liftlog-file">Import Liftlog file</button>
@@ -670,43 +772,117 @@ async function saveDay(key, sets, existing) {
 const daySetCount = async (key) => (await db.getAll("workouts")).filter((s) => L.sessionDay(s) === key).reduce((a, s) => a + s.sets.length, 0);
 
 function focusEntry(exId) {
-  const el = document.querySelector(`[data-lift-form="${CSS.escape(exId)}"] input[name="reps"]`);
+  const form = document.querySelector(`[data-lift-form="${CSS.escape(exId)}"]:not([data-lift-drop])`);
+  const el = form && (form.querySelector('input[name="repsL"]') || form.querySelector('input[name="reps"]'));
   if (el) el.focus();
 }
 
 // Adds sets to `exId` on the shown day and says so. One add per card at a time:
 // a double tap on Add (or Enter pressed twice) while the first is still saving
 // is dropped, the same guard the sheets' Add buttons use (singleFlight).
-function addSets(exId, make) {
+function addSets(exId, make, { insertAfter = null } = {}) {
   const key = day;
-  return singleFlight(adding, `${key}|${exId}`, () => writeSets(key, exId, make)) || Promise.resolve();
+  return singleFlight(adding, `${key}|${exId}`, () => writeSets(key, exId, make, { insertAfter })) || Promise.resolve();
 }
 
-async function writeSets(key, exId, make) {
+async function writeSets(key, exId, make, { insertAfter = null } = {}) {
   const res = await queue(async () => {
     const rec = await db.get("workouts", L.logId(key));
     const sets = rec ? [...rec.sets] : [];
     const added = make(sets);
     if (!added.length) return null;
-    sets.push(...added);
-    await saveDay(key, sets, rec);
+    const next = insertAfter != null ? added.reduce((acc, s) => L.insertDropSet(acc, insertAfter, s), sets) : [...sets, ...added];
+    await saveDay(key, next, rec);
     return added;
   });
   if (!res) return;
+  if (insertAfter != null) openDrop = null;
   await rerender();
-  focusEntry(exId);
+  if (insertAfter == null) focusEntry(exId);
   announce(L.logAddedMessage({ name: exName(exId), added: res.length, set: res[0], unit: S.unit, total: await daySetCount(key) }));
 }
 
-// The entry row's Add (or Enter): one set, or several from "3x10 @ 135".
+// Delete set `i` from the current day log, keeping an Undo bar so slide-to-delete
+// or button delete is immediately reversible.
+async function deleteDaySet(i, { fromSheet = false } = {}) {
+  const key = day;
+  const info = await queue(async () => {
+    const rec = await db.get("workouts", L.logId(key));
+    if (!rec || !rec.sets[i]) return null;
+    const target = rec.sets[i];
+    const prevSets = rec.sets.map((s) => ({ ...s }));
+    const nextSets = L.removeSetAt(rec.sets, i);
+    await saveDay(key, nextSets, rec);
+    const gone = L.emptiedBy(rec.sets, i);
+    if (gone) (pending[key] ||= []).includes(gone) || pending[key].push(gone);
+    return { exId: target.exId, name: exName(target.exId), prevSets, emptied: gone };
+  });
+  if (!info) return;
+  if (openDrop && openDrop.day === key) openDrop = null;
+  await rerender();
+  if (fromSheet) {
+    if (info.emptied) document.getElementById("panel-dialog").addEventListener("close", () => setTimeout(() => focusEntry(info.emptied), 0), { once: true });
+    closePanel();
+  }
+  offerUndo(`${info.name}: set deleted.`, async () => {
+    await queue(async () => {
+      const rec = await db.get("workouts", L.logId(key));
+      await saveDay(key, info.prevSets, rec);
+    });
+    await rerender();
+    announce(`${info.name}: set restored.`);
+  });
+}
+
+// Delete set `si` from Train draft exercise `ei`, with Undo.
+async function deleteTrainSet(ei, si) {
+  if (!S?.draft) return;
+  const e = S.draft.entries[ei];
+  if (!e || e.sets.length <= 1 || !e.sets[si]) return;
+  const started = S.draft.started;
+  const prevSets = e.sets.map((s) => ({ ...s }));
+  e.sets.splice(si, 1);
+  if (e.sets[0]?.drop) delete e.sets[0].drop;
+  await saveDraft();
+  rerender();
+  offerUndo(`Removed set ${si + 1} of ${exName(e.exId)}.`, async () => {
+    if (!S) await load();
+    const cur = S.draft?.started === started ? S.draft.entries[ei] : null;
+    if (!cur || cur.exId !== e.exId) return;
+    cur.sets = prevSets;
+    await saveDraft();
+    rerender();
+  });
+}
+
+// The entry row's Add (or Enter): one set, several ("3x10 @ 135"), L/R sides, or a drop-set dropdown.
 export async function handleLiftSubmit(form) {
   if (!S) await load();
   const exId = form.dataset.liftForm;
   if (adding.has(`${day}|${exId}`)) return; // still saving the last Add: do not flag or re-read the box
-  const reps = form.elements.reps, w = form.elements.w;
-  const entry = L.parseSetEntry(reps.value);
-  if (!entry) { reps.setAttribute("aria-invalid", "true"); reps.focus(); return; }
-  await addSets(exId, (sets) => L.entrySets(exId, entry, w.value, S.unit, sets.some((x) => x.exId === exId)));
+  const isDrop = form.dataset.liftDrop != null;
+  const afterIdx = isDrop ? +form.dataset.liftDrop : null;
+  const w = form.elements.w;
+  let entry;
+  if (form.dataset.lr === "1") {
+    const lEl = form.elements.repsL, rEl = form.elements.repsR;
+    const parsed = L.parseSideEntry(lEl.value, rEl.value);
+    if (!parsed) {
+      const lBad = lEl.value.trim() === "" ? rEl.value.trim() === "" : !L.parseSideEntry(lEl.value, "");
+      const rBad = rEl.value.trim() !== "" && !L.parseSideEntry("", rEl.value);
+      if (lBad) lEl.setAttribute("aria-invalid", "true");
+      if (rBad || (!lBad && !parsed)) rEl.setAttribute("aria-invalid", "true");
+      (lBad ? lEl : rEl).focus();
+      return;
+    }
+    entry = { count: 1, set: parsed, w: null, unit: null };
+  } else {
+    const reps = form.elements.reps;
+    entry = L.parseSetEntry(reps.value);
+    if (!entry) { reps.setAttribute("aria-invalid", "true"); reps.focus(); return; }
+  }
+  const warmup = !isDrop && (entryKind[exId] === "warmup");
+  await addSets(exId, (sets) => L.entrySets(exId, entry, w.value, S.unit, isDrop || sets.some((x) => x.exId === exId), { warmup, drop: isDrop }), { insertAfter: afterIdx });
 }
 
 // The add-exercise sheet: most used first, a search, and "Add '<name>'" for a new one.
@@ -763,46 +939,57 @@ function openPicker() {
 // Change or delete one set of the shown day's log.
 function openSetEdit(i) {
   const key = day;
-  const x = logRec()?.sets[i];
+  const recNow = logRec();
+  const x = recNow?.sets[i];
   if (!x) return;
   const name = exName(x.exId);
+  const first = recNow.sets.findIndex((y) => y.exId === x.exId) === i;
+  const useLR = isCardLR(x.exId) || x.repsL != null || x.repsR != null || !!x.side;
+  const setType = x.drop ? "drop" : x.warmup ? "warmup" : "working";
+  const lVal = x.repsL != null ? x.repsL : x.side === "L" ? x.reps : (!x.side ? x.reps : "");
+  const rVal = x.repsR != null ? x.repsR : x.side === "R" ? x.reps : (!x.side ? x.reps : "");
+  const repsFields = useLR
+    ? `<div class="grid2">
+        <label class="field"><span>Left reps</span><input name="repsL" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" value="${esc(lVal)}"></label>
+        <label class="field"><span>Right reps</span><input name="repsR" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" value="${esc(rVal)}"></label>
+      </div>`
+    : `<label class="field"><span>Reps</span><input name="reps" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" value="${esc(L.formatReps({ ...x, drop: false }))}"></label>`;
   openPanel(`<div class="sheet-head"><h2 id="panel-title">${esc(name)}</h2>${closeBtn}</div>
     <form class="form lift-edit" novalidate>
-      <div class="grid2">
-        <label class="field"><span>Weight (${u()})</span><input name="w" inputmode="decimal" autocomplete="off" value="${x.w > 0 ? esc(shownW(x.w)) : ""}"></label>
-        <label class="field"><span>Reps</span><input name="reps" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" value="${esc(L.formatReps(x))}"></label>
-      </div>
-      <p class="hint">Reps in rep notation: 8, 7.4H (hard), 10R:7L, d6 (drop set).</p>
+      <fieldset class="seg lift-type-seg${first ? "" : " cols3"}"><legend>Set type</legend>
+        <label><input type="radio" name="setType" value="warmup" ${setType === "warmup" ? "checked" : ""}><span>Warm-up</span></label>
+        <label><input type="radio" name="setType" value="working" ${setType === "working" ? "checked" : ""}><span>Working</span></label>
+        ${first ? "" : `<label><input type="radio" name="setType" value="drop" ${setType === "drop" ? "checked" : ""}><span>Drop</span></label>`}
+      </fieldset>
+      <label class="field"><span>Weight (${u()})</span><input name="w" inputmode="decimal" autocomplete="off" value="${x.w > 0 ? esc(shownW(x.w)) : ""}"></label>
+      ${repsFields}
+      <p class="hint">${useLR ? "Enter left and right reps (or one side)." : "Reps in rep notation: 8, 7.4H (hard), 10R:7L."}</p>
       <p class="msg" id="lift-edit-msg" role="status"></p>
       <button type="submit" class="btn">Save</button>
       <button type="button" class="btn danger" data-act="del">Delete set</button>
     </form>`, {
     click: async (act) => {
       if (act !== "del") return;
-      const emptied = await queue(async () => {
-        const rec = await db.get("workouts", L.logId(key));
-        if (!rec || rec.sets[i]?.exId !== x.exId) return null;
-        await saveDay(key, rec.sets.filter((_, j) => j !== i), rec);
-        // Its last set: the card stays on screen, empty, like a just-added exercise.
-        const gone = L.emptiedBy(rec.sets, i);
-        if (gone) (pending[key] ||= []).includes(gone) || pending[key].push(gone);
-        return gone;
-      });
-      await rerender();
-      // The sheet's own close handler returns focus on a timer (to a set button, which
-      // the re-render may have moved); queue ours behind it so the reps box wins.
-      if (emptied) document.getElementById("panel-dialog").addEventListener("close", () => setTimeout(() => focusEntry(emptied), 0), { once: true });
-      closePanel();
-      announce(`${name}: set deleted. ${plural(await daySetCount(key), "set")} on this day.`);
+      await deleteDaySet(i, { fromSheet: true });
     },
     submit: async (form) => {
-      const p = L.parseReps(form.elements.reps.value);
-      if (!p) { panelEl().querySelector("#lift-edit-msg").textContent = "Reps need a number, in rep notation (8, 7.4H, 10R:7L)."; panelEl().querySelector("#lift-edit-msg").className = "msg bad"; form.elements.reps.focus(); return; }
+      const fd = new FormData(form);
+      const chosenType = String(fd.get("setType") || "working");
+      let p;
+      if (useLR) {
+        p = L.parseSideEntry(form.elements.repsL.value, form.elements.repsR.value);
+        if (!p) { panelEl().querySelector("#lift-edit-msg").textContent = "Enter left and/or right reps as numbers."; panelEl().querySelector("#lift-edit-msg").className = "msg bad"; form.elements.repsL.focus(); return; }
+      } else {
+        p = L.parseReps(form.elements.reps.value);
+        if (!p) { panelEl().querySelector("#lift-edit-msg").textContent = "Reps need a number, in rep notation (8, 7.4H, 10R:7L)."; panelEl().querySelector("#lift-edit-msg").className = "msg bad"; form.elements.reps.focus(); return; }
+      }
       await queue(async () => {
         const rec = await db.get("workouts", L.logId(key));
         if (!rec || rec.sets[i]?.exId !== x.exId) return;
-        const first = rec.sets.findIndex((y) => y.exId === x.exId) === i;
-        const [next] = L.entrySets(x.exId, { count: 1, set: p, w: null, unit: null }, form.elements.w.value, S.unit, !first);
+        const isFirst = rec.sets.findIndex((y) => y.exId === x.exId) === i;
+        const isDrop = chosenType === "drop" && !isFirst;
+        const isWarm = chosenType === "warmup";
+        const [next] = L.entrySets(x.exId, { count: 1, set: p, w: null, unit: null }, form.elements.w.value, S.unit, !isFirst, { warmup: isWarm, drop: isDrop });
         if (x.bw) next.bw = true;
         if (x.note) next.note = x.note;
         const sets = [...rec.sets];
@@ -831,6 +1018,49 @@ export async function handleLiftClick(act, el) {
     case "lift-more-days": earlierShown += 20; rerender(); break;
     case "lift-pick": openPicker(); break;
     case "lift-set-edit": openSetEdit(+el.dataset.i); break;
+    case "lift-set-del": await deleteDaySet(+el.dataset.i); break;
+    case "lift-kind": {
+      const exId = el.dataset.ex, val = el.dataset.val === "warmup" ? "warmup" : "working";
+      entryKind[exId] = val;
+      await rerender();
+      break;
+    }
+    case "lift-lr-toggle": {
+      const exId = el.dataset.ex;
+      const cur = isCardLR(exId, (logRec()?.sets || []).map((x, i) => ({ x, i })).filter((r) => r.x.exId === exId));
+      lrMode[exId] = !cur;
+      await rerender();
+      focusEntry(exId);
+      break;
+    }
+    case "lift-set-kind": {
+      const idx = +el.dataset.i, key = day;
+      const toggled = await queue(async () => {
+        const rec = await db.get("workouts", L.logId(key));
+        if (!rec || !rec.sets[idx] || rec.sets[idx].drop) return null;
+        const sets = [...rec.sets];
+        const next = { ...sets[idx] };
+        if (next.warmup) delete next.warmup; else next.warmup = true;
+        sets[idx] = next;
+        await saveDay(key, sets, rec);
+        return { name: exName(next.exId), warmup: !!next.warmup };
+      });
+      if (!toggled) break;
+      await rerender();
+      announce(`${toggled.name}: marked as ${toggled.warmup ? "warm-up" : "working"} set.`);
+      break;
+    }
+    case "lift-drop-toggle": {
+      const idx = +el.dataset.i;
+      const closing = openDrop && openDrop.day === day && openDrop.i === idx;
+      openDrop = closing ? null : { day, i: idx };
+      await rerender();
+      if (!closing) {
+        const inp = document.querySelector(`[data-lift-drop="${idx}"] input[name="w"]`);
+        if (inp) { inp.focus(); inp.select(); }
+      }
+      break;
+    }
     case "lift-same": {
       const exId = el.dataset.ex;
       await addSets(exId, (sets) => {
@@ -896,20 +1126,31 @@ export async function handleLiftClick(act, el) {
       announce(L.setMessage({ name: exName(e.exId), n: si + 1, of: e.sets.length, done: x.done, w: x.w, reps: x.reps, unit: S.unit, rest: x.done ? e.slot.rest : 0 }));
       break;
     }
-    case "lift-add-set": { const prev = e.sets[e.sets.length - 1]; e.sets.push({ w: prev ? prev.w : "", reps: "", rir: "", done: false }); await saveDraft(); rerender(); break; }
-    case "lift-remove-set": {
-      const gone = e.sets.pop(), n = e.sets.length + 1, ei = +entryEl.dataset.entry, started = S.draft.started;
+    case "lift-train-kind": {
+      const si = +el.closest("[data-set]").dataset.set, x = e.sets[si];
+      if (!x || x.drop) break;
+      if (x.warmup) delete x.warmup; else x.warmup = true;
       await saveDraft();
       rerender();
-      // A re-render reloads the draft, so find the exercise again by its place.
-      offerUndo(`Removed set ${n} of ${exName(e.exId)}.`, async () => {
-        if (!S) await load();
-        const cur = S.draft?.started === started ? S.draft.entries[ei] : null;
-        if (!cur || cur.exId !== e.exId || cur.sets.length !== n - 1) return;
-        cur.sets.push(gone);
-        await saveDraft();
-        rerender();
-      });
+      announce(`${exName(e.exId)} set ${si + 1}: marked as ${x.warmup ? "warm-up" : "working"}.`);
+      break;
+    }
+    case "lift-train-del": {
+      await deleteTrainSet(+el.dataset.entry, +el.dataset.set);
+      break;
+    }
+    case "lift-add-set": { const prev = e.sets[e.sets.length - 1]; e.sets.push({ w: prev ? prev.w : "", reps: "", rir: "", done: false }); await saveDraft(); rerender(); break; }
+    case "lift-add-drop": {
+      const prev = e.sets[e.sets.length - 1];
+      const pw = parseFloat(prev?.w);
+      const dropW = Number.isFinite(pw) && pw > 0 ? suggestedDropLb(L.toKg(pw, S.unit)) : "";
+      e.sets.push({ w: dropW, reps: "", rir: "", done: false, drop: true });
+      await saveDraft();
+      rerender();
+      break;
+    }
+    case "lift-remove-set": {
+      await deleteTrainSet(+entryEl.dataset.entry, e.sets.length - 1);
       break;
     }
     case "lift-finish": await finish(); break;
@@ -937,6 +1178,7 @@ export async function handleLiftInput(ev) {
     if (ev.type !== "input") return;
     if (t.name === "w") { const clean = L.cleanSetInput("w", t.value); if (clean !== t.value) t.value = clean; }
     if (t.name === "reps" && (t.value.trim() === "" || L.parseSetEntry(t.value))) t.removeAttribute("aria-invalid");
+    if ((t.name === "repsL" || t.name === "repsR") && (t.value.trim() === "" || L.parseSideEntry(t.value, ""))) t.removeAttribute("aria-invalid");
     return;
   }
   if (t.dataset.f && S.draft && ev.type === "input") {
@@ -975,4 +1217,112 @@ export async function handleLiftInput(ev) {
     note = { text: await importHistory(d), tone: "good" };
     rerender();
   }
+}
+
+// ---------- slide-to-delete on set rows ----------
+// Attached once to #view by app.js. Vertical scroll wins naturally; a horizontal
+// left drag slides the foreground layer to reveal Delete (partial swipe) or
+// deletes immediately with Undo (full swipe or fast left flick).
+export function initLiftSwipe(root) {
+  const REVEAL = 84;
+  let openRow = null;
+  let drag = null;
+  let suppressClickUntil = 0;
+
+  const closeRow = (row) => {
+    if (!row) return;
+    const fg = row.querySelector(".lift-swipe-fg");
+    row.classList.remove("open", "swiping", "will-delete");
+    if (fg) fg.style.transform = "";
+    if (openRow === row) openRow = null;
+  };
+
+  root.addEventListener("pointerdown", (e) => {
+    if (e.button && e.button !== 0) return;
+    if (e.target.closest("input, select, textarea")) return;
+    const row = e.target.closest("[data-swipe-set]");
+    if (openRow && openRow !== row) closeRow(openRow);
+    if (!row || e.target.closest(".lift-swipe-del")) return;
+    const fg = row.querySelector(".lift-swipe-fg");
+    if (!fg) return;
+    drag = {
+      row,
+      fg,
+      id: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startTime: Date.now(),
+      base: row.classList.contains("open") ? -REVEAL : 0,
+      tx: row.classList.contains("open") ? -REVEAL : 0,
+      locked: null,
+    };
+  });
+
+  root.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.locked) {
+      if (Math.hypot(dx, dy) < 8) return;
+      if (Math.abs(dy) > Math.abs(dx) * 1.1) { drag = null; return; }
+      drag.locked = "x";
+      drag.row.classList.add("swiping");
+      try { drag.row.setPointerCapture(e.pointerId); } catch {}
+    }
+    const w = drag.row.offsetWidth || 320;
+    const tx = Math.max(-w, Math.min(0, drag.base + dx));
+    drag.tx = tx;
+    drag.fg.style.transform = `translateX(${tx}px)`;
+    drag.row.classList.toggle("will-delete", tx < -Math.max(135, w * 0.48));
+  });
+
+  const finishDrag = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag;
+    drag = null;
+    d.row.classList.remove("swiping");
+    if (d.locked !== "x") return;
+    suppressClickUntil = Date.now() + 350;
+    const w = d.row.offsetWidth || 320;
+    const dt = Math.max(1, Date.now() - d.startTime);
+    const vx = (e.clientX - d.startX) / dt;
+    const full = d.tx < -Math.max(135, w * 0.48) || (vx < -0.55 && d.tx < -48);
+    if (full) {
+      d.row.classList.add("will-delete");
+      d.fg.style.transform = `translateX(-100%)`;
+      const kind = d.row.dataset.swipeKind;
+      const idx = +d.row.dataset.i;
+      const ei = +d.row.dataset.entry;
+      const si = +d.row.dataset.set;
+      openRow = null;
+      setTimeout(() => {
+        if (kind === "log") deleteDaySet(idx).catch((err) => alert(`That did not work: ${err.message}`));
+        else if (kind === "train") deleteTrainSet(ei, si).catch((err) => alert(`That did not work: ${err.message}`));
+      }, 140);
+    } else if (d.tx < -44) {
+      d.row.classList.remove("will-delete");
+      d.row.classList.add("open");
+      d.fg.style.transform = `translateX(-${REVEAL}px)`;
+      openRow = d.row;
+    } else {
+      closeRow(d.row);
+    }
+  };
+
+  root.addEventListener("pointerup", finishDrag);
+  root.addEventListener("pointercancel", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    closeRow(drag.row);
+    drag = null;
+  });
+
+  // Swallow the click that fires right after releasing a horizontal swipe.
+  root.addEventListener("click", (e) => {
+    if (Date.now() < suppressClickUntil) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (openRow && !openRow.contains(e.target)) closeRow(openRow);
+  }, true);
 }

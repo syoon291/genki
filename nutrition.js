@@ -35,6 +35,7 @@ export const MEALS = [
 
 const KG_PER_LB = 0.45359237;
 export const kgToLb = (kg) => kg / KG_PER_LB;
+export const lbToKg = (lb) => lb * KG_PER_LB;
 
 export function ageFrom(birthYear, today = new Date()) {
   return today.getFullYear() - birthYear;
@@ -53,11 +54,11 @@ export function profileProblems(p, today = new Date()) {
   if (p.sex !== "female" && p.sex !== "male") out.push("Pick a sex for the energy formula.");
   if (!(p.birthYear >= year - 100 && p.birthYear <= year - 18)) out.push("Year of birth must make you 18 to 100 (the formula is for adults).");
   if (!(p.heightCm >= 120 && p.heightCm <= 230)) out.push("Height must be between 120 and 230 cm.");
-  if (!(p.weightKg >= 30 && p.weightKg <= 300)) out.push("Weight must be between 30 and 300 kg.");
+  if (!(p.weightKg >= 30 && p.weightKg <= 300)) out.push("Weight must be between 66 and 661 lb.");
   if (!ACTIVITY[p.activity]) out.push("Pick an activity level.");
-  if (p.goalKg !== undefined && p.goalKg !== null && !(p.goalKg >= 30 && p.goalKg <= 300)) out.push("Goal weight must be between 30 and 300 kg.");
+  if (p.goalKg !== undefined && p.goalKg !== null && !(p.goalKg >= 30 && p.goalKg <= 300)) out.push("Goal weight must be between 66 and 661 lb.");
   if (!(Number.isFinite(p.deficit) && p.deficit >= 0 && p.deficit <= MAX_DEFICIT)) out.push(`Daily deficit must be between 0 and ${MAX_DEFICIT} kcal.`);
-  if (!(p.proteinPerKg >= PROTEIN_RANGE[0] && p.proteinPerKg <= PROTEIN_RANGE[1])) out.push(`Protein must be between ${PROTEIN_RANGE[0]} and ${PROTEIN_RANGE[1]} g per kg.`);
+  if (!(p.proteinPerKg >= PROTEIN_RANGE[0] && p.proteinPerKg <= PROTEIN_RANGE[1])) out.push("Protein must be between 0.7 and 1.0 g per lb.");
   if (p.targetDate && !/^\d{4}-\d{2}-\d{2}$/.test(p.targetDate)) out.push("Target date is not a date.");
   out.push(...macroProblems(p));
   return out;

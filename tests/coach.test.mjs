@@ -50,7 +50,7 @@ test("weekCompare and its lines: averages over logged days, weight 7-day average
   assert.deepEqual(lines.map((l) => l.label), ["Calories", "Protein", "Weight"]);
   assert.equal(lines[0].text, "1,900 kcal a day, 300 kcal less than last week.");
   assert.equal(lines[1].text, "150 g a day, 30 g more than last week.");
-  assert.match(lines[2].text, /^7-day average 79\.4 kg, down 0\.6 kg \(1\.3 lb\) since a week ago\.$/);
+  assert.match(lines[2].text, /^7-day average 175\.0 lb, down 1\.3 lb since a week ago\.$/);
   // Nothing last week: no comparison clause; nothing this week: no lines.
   assert.equal(weekCompareLines(weekCompare([e("2026-11-16", 1800, 140)], [], TODAY))[0].text, "1,800 kcal a day.");
   assert.deepEqual(weekCompareLines(weekCompare([], [], TODAY)), []);
@@ -66,7 +66,7 @@ test("biggestWin picks the strongest win of the week, or null", () => {
   const weighIns = [{ date: "2026-11-12", kg: 80 }, { date: "2026-11-19", kg: 79.5 }];
   const w = biggestWin({ entries: protein, weighIns, t, goalKg: 72, weightKg: 79.5, today: TODAY });
   assert.equal(w.kind, "weight");
-  assert.match(w.text, /moved 0\.5 kg \(1\.1 lb\) toward your goal/);
+  assert.match(w.text, /moved 1\.1 lb toward your goal/);
   // Moving away from the goal is no win.
   assert.equal(biggestWin({ weighIns, goalKg: 90, weightKg: 79.5, today: TODAY }), null);
   // A lift record this week beats everything.

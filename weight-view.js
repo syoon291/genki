@@ -3,8 +3,8 @@
 // The maths lives in weight.js. Every weigh-in change also moves the profile's
 // weight to the latest 7-day average, so the daily targets follow the trend.
 import * as db from "./db.js";
-import { dayKey, shiftDay, kgToLb } from "./nutrition.js";
-import { summary, trend, sortWeighIns, averageEnding, weightAxis, daysBetween, weightProblem, validDate, parseWeighInCsv, round1, weighInMessage } from "./weight.js";
+import { dayKey, shiftDay, kgToLb, lbToKg } from "./nutrition.js";
+import { summary, trend, sortWeighIns, averageEnding, weightAxis, daysBetween, weightProblemLb, WEIGHT_RANGE_LB, validDate, parseWeighInCsv, round1, weighInMessage } from "./weight.js";
 import { esc, dec1, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn, backBtn } from "./ui.js";
 
 let rerender = () => {};
@@ -18,7 +18,9 @@ const RANGES = [
 ];
 let range = "3m";
 
-const lb = (kg) => `${dec1(kgToLb(kg))} lb`;
+const toLb = (kg) => kgToLb(kg);
+const lbVal = (kg) => dec1(toLb(kg));
+const lb = (kg) => `${lbVal(kg)} lb`;
 const signed = (n) => `${n >= 0.05 ? "+" : n <= -0.05 ? "−" : "±"}${Math.abs(n).toFixed(1)}`;
 
 function fmtDay(key, opts = { month: "short", day: "numeric" }) {
@@ -38,7 +40,7 @@ export async function syncProfileWeight() {
   if (!profile) return;
   const s = summary(await db.getAll("weighIns"));
   if (s.avg === null) return;
-  const kg = round1(s.avg);
+  const kg = +(s.avg).toFixed(3);
   if (kg !== profile.weightKg) await db.setMeta("profile", { ...profile, weightKg: kg, updatedAt: new Date().toISOString() });
 }
 
@@ -50,7 +52,7 @@ export async function weightCard() {
     return `<h3>Weight</h3>
     <div class="card empty">
       <p><strong>No weigh-ins yet.</strong></p>
-      <p class="muted small">Weigh in most mornings. Daily weight swings by 0.5-1 kg, so genki tracks the 7-day average.</p>
+      <p class="muted small">Weigh in most mornings. Daily weight swings by 1-2 lb, so genki tracks the 7-day average.</p>
       <div class="foot-actions tight">
         <button type="button" class="btn" data-act="w-log">Log weight</button>
         <button type="button" class="btn ghost" data-act="w-import">Import CSV</button>
@@ -60,24 +62,27 @@ export async function weightCard() {
   const goal = profile?.goalKg ?? null;
   const s = summary(list, goal);
   const towardGoal = (d) => (goal !== null && s.start !== null ? Math.sign(d) === Math.sign(goal - s.start) : d < 0);
-  const change = s.weekChange === null
+  const weekChangeLb = s.weekChange === null ? null : toLb(s.weekChange);
+  const change = weekChangeLb === null
     ? `<span class="hint">Change shows after two weeks</span>`
-    : `<span class="sum-left${Math.abs(s.weekChange) >= 0.05 && towardGoal(s.weekChange) ? " good-text" : ""}">${signed(s.weekChange)} kg</span><span class="hint"> vs last week</span>`;
+    : `<span class="sum-left${Math.abs(weekChangeLb) >= 0.05 && towardGoal(s.weekChange) ? " good-text" : ""}">${signed(weekChangeLb)} lb</span><span class="hint"> vs last week</span>`;
 
   let progress = `<p class="hint">Set a goal weight in <button type="button" class="link-btn inline" data-act="n-profile">Profile &amp; targets</button> to track progress.</p>`;
   if (s.progress) {
     const p = s.progress;
+    const lostLb = Math.max(0, toLb(Math.abs(s.start - s.avg)) * (Math.sign(s.start - s.avg) === Math.sign(s.start - goal) || s.start === goal ? 1 : -1));
+    const toGoLb = p.reached ? 0 : toLb(Math.abs(s.avg - goal));
     progress = `<div class="progress">
-      <div class="sum-row small"><span>${p.reached ? "<strong class=\"good-text\">Goal reached</strong>" : `<strong>${dec1(Math.max(0, p.lost))} kg</strong> ${goal < s.start ? "lost" : "gained"}`}</span><span class="muted">${p.reached ? `goal ${dec1(goal)} kg` : `${dec1(p.toGo)} kg to ${dec1(goal)} kg`}</span></div>
+      <div class="sum-row small"><span>${p.reached ? "<strong class=\"good-text\">Goal reached</strong>" : `<strong>${dec1(Math.max(0, lostLb))} lb</strong> ${goal < s.start ? "lost" : "gained"}`}</span><span class="muted">${p.reached ? `goal ${lb(goal)}` : `${dec1(toGoLb)} lb to ${lb(goal)}`}</span></div>
       <div class="bar goal" aria-hidden="true"><span style="width:${(p.pct * 100).toFixed(1)}%"></span></div>
-      <p class="hint">From ${dec1(s.start)} kg, your first week's average${profile?.targetDate ? `; target date ${esc(fmtDay(profile.targetDate, { year: "numeric", month: "short", day: "numeric" }))}` : ""}.</p>
+      <p class="hint">From ${lb(s.start)}, your first week's average${profile?.targetDate ? `; target date ${esc(fmtDay(profile.targetDate, { year: "numeric", month: "short", day: "numeric" }))}` : ""}.</p>
     </div>`;
   }
 
   return `<h3>Weight</h3>
   <div class="card weight">
     <div class="sum-row">
-      <div><span class="stat-label">7-day average</span><span class="sum-big">${dec1(s.avg)}</span><span class="muted"> kg</span><span class="hint"> · ${lb(s.avg)}</span></div>
+      <div><span class="stat-label">7-day average</span><span class="sum-big">${lbVal(s.avg)}</span><span class="muted"> lb</span></div>
       <div class="right">${change}</div>
     </div>
     ${progress}
@@ -85,7 +90,7 @@ export async function weightCard() {
     <div class="range" role="group" aria-label="Chart range">
       ${RANGES.map((r) => `<button type="button" data-act="w-range" data-range="${r.id}" aria-pressed="${r.id === range}">${r.label}</button>`).join("")}
     </div>
-    <p class="hint">Last weigh-in ${dec1(s.latest.kg)} kg, ${esc(relDay(s.latest.date))}.</p>
+    <p class="hint">Last weigh-in ${lb(s.latest.kg)}, ${esc(relDay(s.latest.date))}.</p>
     <div class="foot-actions tight">
       <button type="button" class="btn" data-act="w-log">Log weight</button>
       <button type="button" class="btn ghost" data-act="w-history">History</button>
@@ -112,25 +117,26 @@ function chart(list, profile) {
 
   // The plan: a straight line from the first week's average to the goal on the target date.
   const s = summary(list, goal);
-  const plan = goal !== null && targetDate && s.start !== null && targetDate > points[0].date
-    ? { a: { date: points[0].date, kg: s.start }, b: { date: targetDate, kg: goal } } : null;
+  const goalLb = goal !== null ? toLb(goal) : null;
+  const plan = goalLb !== null && targetDate && s.start !== null && targetDate > points[0].date
+    ? { a: { date: points[0].date, lb: toLb(s.start) }, b: { date: targetDate, lb: goalLb } } : null;
 
-  const vals = shown.flatMap((p) => [p.kg, p.avg]);
-  if (goal !== null) vals.push(goal);
-  const axis = weightAxis(vals.length ? vals : [s.avg]);
+  const vals = shown.flatMap((p) => [toLb(p.kg), toLb(p.avg)]);
+  if (goalLb !== null) vals.push(goalLb);
+  const axis = weightAxis(vals.length ? vals : [toLb(s.avg)]);
   const span = Math.max(1, daysBetween(from, to));
   const x = (d) => PAD.l + (daysBetween(from, d) / span) * (W - PAD.l - PAD.r);
-  const y = (kg) => PAD.t + (1 - (kg - axis.min) / (axis.max - axis.min)) * (H - PAD.t - PAD.b);
+  const y = (v) => PAD.t + (1 - (v - axis.min) / (axis.max - axis.min)) * (H - PAD.t - PAD.b);
   const f = (n) => n.toFixed(1);
 
   const grid = axis.ticks.map((t) => `<line class="grid" x1="${PAD.l}" x2="${W - PAD.r}" y1="${f(y(t))}" y2="${f(y(t))}"/><text class="tick" x="${PAD.l - 6}" y="${f(y(t) + 4)}" text-anchor="end">${dec1(t)}</text>`).join("");
   const xLabels = [from, to].map((d, i) => `<text class="tick" x="${f(i ? W - PAD.r : PAD.l)}" y="${H - 6}" text-anchor="${i ? "end" : "start"}">${esc(fmtDay(d))}</text>`).join("");
-  const goalLine = goal !== null && goal >= axis.min && goal <= axis.max
-    ? `<line class="goal-line" x1="${PAD.l}" x2="${W - PAD.r}" y1="${f(y(goal))}" y2="${f(y(goal))}"/><text class="tick goal-label" x="${PAD.l + 4}" y="${f(y(goal) - 5)}" text-anchor="start">Goal ${dec1(goal)}</text>` : "";
-  const planLine = plan ? `<line class="plan-line" x1="${f(x(plan.a.date))}" y1="${f(y(plan.a.kg))}" x2="${f(x(plan.b.date))}" y2="${f(y(plan.b.kg))}"/>` : "";
-  const dots = shown.map((p) => `<circle class="dot-kg" cx="${f(x(p.date))}" cy="${f(y(p.kg))}" r="3"/>`).join("");
-  const avgPath = shown.length > 1 ? `<polyline class="avg-line" points="${shown.map((p) => `${f(x(p.date))},${f(y(p.avg))}`).join(" ")}"/>` : "";
-  const label = `Weight from ${fmtDay(from)} to ${fmtDay(to)}: ${shown.length} weigh-ins, 7-day average now ${dec1(s.avg)} kg${goal !== null ? `, goal ${dec1(goal)} kg` : ""}.`;
+  const goalLine = goalLb !== null && goalLb >= axis.min && goalLb <= axis.max
+    ? `<line class="goal-line" x1="${PAD.l}" x2="${W - PAD.r}" y1="${f(y(goalLb))}" y2="${f(y(goalLb))}"/><text class="tick goal-label" x="${PAD.l + 4}" y="${f(y(goalLb) - 5)}" text-anchor="start">Goal ${dec1(goalLb)}</text>` : "";
+  const planLine = plan ? `<line class="plan-line" x1="${f(x(plan.a.date))}" y1="${f(y(plan.a.lb))}" x2="${f(x(plan.b.date))}" y2="${f(y(plan.b.lb))}"/>` : "";
+  const dots = shown.map((p) => `<circle class="dot-kg" cx="${f(x(p.date))}" cy="${f(y(toLb(p.kg)))}" r="3"/>`).join("");
+  const avgPath = shown.length > 1 ? `<polyline class="avg-line" points="${shown.map((p) => `${f(x(p.date))},${f(y(toLb(p.avg)))}`).join(" ")}"/>` : "";
+  const label = `Weight from ${fmtDay(from)} to ${fmtDay(to)}: ${shown.length} weigh-ins, 7-day average now ${lb(s.avg)}${goal !== null ? `, goal ${lb(goal)}` : ""}.`;
   return `<figure class="chart">
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">
       <defs><clipPath id="w-plot"><rect x="${PAD.l}" y="${PAD.t}" width="${W - PAD.l - PAD.r}" height="${H - PAD.t - PAD.b}"/></clipPath></defs>
@@ -155,12 +161,13 @@ export async function handleWeightClick(act, el) {
 async function openLog(date = dayKey(), { fromHistory = false } = {}) {
   const today = dayKey();
   const existing = await db.get("weighIns", date);
+  const existingLb = existing ? round1(toLb(existing.kg)) : "";
   const html = `
     <div class="sheet-head">${fromHistory ? backBtn() : ""}<h2 id="panel-title" class="grow">${existing ? "Edit weigh-in" : "Log weight"}</h2>${closeBtn}</div>
     <form class="form" id="weigh-form" novalidate>
       <div class="grid2 weigh-fields">
         <label class="field"><span>Day</span><input name="date" type="date" max="${today}" value="${esc(date)}" required></label>
-        <label class="field"><span>Weight (kg)</span><input name="kg" type="number" inputmode="decimal" step="0.1" min="30" max="300" value="${existing ? esc(existing.kg) : ""}" autofocus><small class="hint" id="weigh-lb">${existing ? lb(existing.kg) : ""}</small></label>
+        <label class="field"><span>Weight (lb)</span><input name="lb" type="number" inputmode="decimal" step="0.1" min="${WEIGHT_RANGE_LB[0]}" max="${WEIGHT_RANGE_LB[1]}" value="${esc(existingLb)}" autofocus></label>
       </div>
       <p class="hint">One weigh-in per day: saving a day that has one replaces it.</p>
       <button class="btn" type="submit">Save</button>
@@ -171,7 +178,7 @@ async function openLog(date = dayKey(), { fromHistory = false } = {}) {
     click: async (act) => {
       if (act === "back") await openHistory();
       if (act === "delete" && existing) {
-        if (!confirm(`Delete the weigh-in on ${fmtDay(existing.date, { weekday: "short", month: "short", day: "numeric" })} (${dec1(existing.kg)} kg)? This cannot be undone.`)) return;
+        if (!confirm(`Delete the weigh-in on ${fmtDay(existing.date, { weekday: "short", month: "short", day: "numeric" })} (${lb(existing.kg)})? This cannot be undone.`)) return;
         await db.del("weighIns", existing.date);
         await syncProfileWeight();
         rerender();
@@ -179,28 +186,23 @@ async function openLog(date = dayKey(), { fromHistory = false } = {}) {
         announce(weighInMessage(`Weigh-in on ${fmtDay(existing.date)} deleted.`, summary(await db.getAll("weighIns")).avg));
       }
     },
-    input: (e) => {
-      if (e.target.name === "kg") {
-        const kg = Number(e.target.value);
-        panelEl().querySelector("#weigh-lb").textContent = kg > 0 ? lb(kg) : "";
-      }
-    },
     submit: async (form) => {
       const fd = new FormData(form);
       const d = String(fd.get("date") ?? "");
-      const raw = String(fd.get("kg") ?? "").trim();
-      const kg = raw === "" ? NaN : Number(raw);
+      const raw = String(fd.get("lb") ?? "").trim();
+      const val = raw === "" ? NaN : Number(raw);
       const msg = panelEl().querySelector("#weigh-msg");
       if (!validDate(d) || d > today) { msg.textContent = "Pick a day up to today."; return; }
-      const problem = weightProblem(kg);
+      const problem = weightProblemLb(val);
       if (problem) { msg.textContent = problem; return; }
       // Moving a weigh-in to another day: drop the old day's record.
       if (existing && d !== existing.date) await db.del("weighIns", existing.date);
-      await db.put("weighIns", { date: d, kg: round1(kg), at: new Date().toISOString() });
+      const shownLb = round1(val);
+      await db.put("weighIns", { date: d, kg: +lbToKg(shownLb).toFixed(3), at: new Date().toISOString() });
       await syncProfileWeight();
       rerender();
       if (fromHistory) await openHistory(); else closePanel();
-      announce(weighInMessage(`Weigh-in saved: ${round1(kg)} kg on ${fmtDay(d)}.`, summary(await db.getAll("weighIns")).avg));
+      announce(weighInMessage(`Weigh-in saved: ${shownLb} lb on ${fmtDay(d)}.`, summary(await db.getAll("weighIns")).avg));
     },
   };
   if (document.querySelector("#panel-dialog").open) swapPanel(html, handlers); else openPanel(html, handlers);
@@ -213,8 +215,8 @@ async function openHistory(message = "", tone = "") {
   const rows = [...sorted].reverse().map((w) => {
     const avg = averageEnding(sorted, w.date);
     return `<li><button type="button" class="entry" data-act="edit" data-date="${esc(w.date)}">
-      <span class="entry-name">${esc(fmtDay(w.date, { weekday: "short", year: "numeric", month: "short", day: "numeric" }))}<span class="hint">7-day avg ${dec1(avg)} kg</span></span>
-      <span class="entry-num">${dec1(w.kg)} kg<span class="hint">${lb(w.kg)}</span></span>
+      <span class="entry-name">${esc(fmtDay(w.date, { weekday: "short", year: "numeric", month: "short", day: "numeric" }))}<span class="hint">7-day avg ${lb(avg)}</span></span>
+      <span class="entry-num">${lb(w.kg)}</span>
     </button></li>`;
   }).join("");
   const html = `
@@ -224,7 +226,7 @@ async function openHistory(message = "", tone = "") {
       <button type="button" class="btn" data-act="new">Log weight</button>
       <button type="button" class="btn ghost" data-act="import">Import CSV</button>
     </div>
-    <p class="hint">CSV: one <code>date,weight_kg</code> row per line, dates as YYYY-MM-DD, for example <code>2026-01-05,80.4</code>. Days already logged are replaced.</p>
+    <p class="hint">CSV: one <code>date,weight_lb</code> (or <code>date,weight_kg</code>) row per line, dates as YYYY-MM-DD, for example <code>2026-01-05,177.2</code>. Days already logged are replaced.</p>
     <p class="msg ${tone}" role="status">${esc(message)}</p>
     ${rows ? `<ul class="entries">${rows}</ul>` : ""}`;
   const handlers = {

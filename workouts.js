@@ -80,6 +80,14 @@ export const BY_ID = Object.fromEntries(EX.map((e) => [e.id, e]));
 // (the `exercises` store, brought in with an imported history: { id: name }).
 export const exLabel = (id, names = {}) => BY_ID[id]?.name ?? names[id] ?? id;
 
+// Unilateral exercises: "Single-leg ...", "Single arm ...", "One-arm ...", etc.,
+// where each set tracks left and right sides separately.
+const UNILATERAL_IDS = new Set(["sl-rdl", "sl-bridge", "sl-calf", "db-row", "bss", "walking-lunge", "step-up"]);
+const UNILATERAL_RE = /\b(?:single|unilateral|(?:one|1)[\s-]*(?:arm|leg|hand|side))\b/i;
+export function isUnilateral(exId, names = {}) {
+  return UNILATERAL_IDS.has(exId) || UNILATERAL_RE.test(exLabel(exId, names));
+}
+
 // A gym has dumbbells and a floor; a dumbbell setup has a floor.
 const ALLOWED = { gym: ["gym", "db", "bw"], db: ["db", "bw"], bw: ["bw"] };
 
@@ -163,7 +171,7 @@ export function loggedSets(sessions, from, to) {
   for (const s of sessions) {
     const t = new Date(s.date).getTime();
     if (t < from || t >= to) continue;
-    for (const set of s.sets) addSets(acc, set.exId, 1);
+    for (const set of s.sets) if (!set.warmup) addSets(acc, set.exId, 1);
   }
   return acc;
 }
@@ -184,28 +192,35 @@ export function weekStart(d) {
 }
 
 export function history(sessions, exId) {
-  // Per session: best e1RM, top weight, and the sets, oldest first.
+  // Per session: best e1RM, top weight (from working sets), and the sets, oldest first.
   return sessions
     .filter((s) => s.sets.some((x) => x.exId === exId))
     .sort((a, b) => new Date(a.date) - new Date(b.date))
     .map((s) => {
       const sets = s.sets.filter((x) => x.exId === exId);
-      return { date: s.date, sets, best: Math.max(...sets.map((x) => e1rm(x.w, x.reps, x.rir))), top: Math.max(...sets.map((x) => x.w || 0)) };
+      const work = sets.filter((x) => !x.warmup);
+      return {
+        date: s.date,
+        sets,
+        best: work.length ? Math.max(...work.map((x) => e1rm(x.w, x.reps, x.rir))) : 0,
+        top: work.length ? Math.max(...work.map((x) => x.w || 0)) : 0,
+      };
     });
 }
 
 // Double progression: work up to the top of the rep range on every set, then add load.
-export function suggest(exId, slot, sessions) {
+export function suggest(exId, slot, sessions, unit = "lb") {
   const ex = BY_ID[exId] || { inc: 0 };
-  const h = history(sessions, exId);
+  const h = history(sessions, exId).filter((p) => p.sets.some((x) => !x.warmup));
   if (!h.length) return { w: null, reps: slot.hi, why: "First time: pick a weight you could lift for a few more reps than the target." };
   const last = h[h.length - 1];
   const w = last.top;
-  const work = last.sets.filter((x) => (x.w || 0) === w);
+  const work = last.sets.filter((x) => !x.warmup && (x.w || 0) === w);
   const below = work.filter((x) => x.reps < slot.lo).length;
   if (work.length && work.every((x) => x.reps >= slot.hi)) {
     if (!ex.inc) return { w, reps: slot.hi + 1, why: "Top of the range on every set: add a rep or slow the tempo." };
-    return { w: w + ex.inc, reps: slot.lo, why: `Top of the range on every set last time: add ${ex.inc} kg.` };
+    const step = unit === "lb" ? (ex.inc < 2.5 ? 2.5 : 5) : ex.inc;
+    return { w: w + ex.inc, reps: slot.lo, why: `Top of the range on every set last time: add ${step} ${unit}.` };
   }
   if (below > work.length / 2 && ex.inc) return { w: round(w * 0.9, ex.inc), reps: slot.lo, why: "Missed the range on most sets: drop about 10% and build back." };
   const bestReps = Math.max(...work.map((x) => x.reps));
@@ -271,7 +286,7 @@ export function toCSV(sessions, unit, names = {}) {
     for (const x of s.sets) {
       const ex = BY_ID[x.exId] || { name: exLabel(x.exId, names), p: "", pri: [] };
       count[x.exId] = (count[x.exId] || 0) + 1;
-      rows.push([s.date.slice(0, 10), txt(s.day), txt(ex.name), ex.p, count[x.exId], +(x.w * f).toFixed(1), x.reps, x.rir ?? "", +(e1rm(x.w, x.reps, x.rir) * f).toFixed(1), ex.pri.join("|"), formatReps(x)]);
+      rows.push([s.date.slice(0, 10), txt(s.day), txt(ex.name), ex.p, count[x.exId], +(x.w * f).toFixed(1), x.reps, x.rir ?? "", +(e1rm(x.w, x.reps, x.rir) * f).toFixed(1), ex.pri.join("|"), (x.warmup ? "W " : "") + formatReps(x)]);
     }
   }
   return rows.map((r) => r.map(q).join(",")).join("\n") + "\n";
@@ -329,7 +344,9 @@ export function collectSets(draft, unit = "kg") {
       const w = parseFloat(x.w);
       const rir = x.rir === "" || x.rir == null ? (p.hard ? 0 : e.slot.rir) : parseInt(x.rir, 10);
       const { reps, ...flags } = p;
+      if (x.drop) flags.drop = true;
       if (first) delete flags.drop;
+      if (x.warmup && !flags.drop) flags.warmup = true;
       first = false;
       sets.push({ exId: e.exId, w: Number.isFinite(w) && w > 0 ? +toKg(w, unit).toFixed(3) : 0, reps, rir: Number.isFinite(rir) ? rir : null, ...flags });
     }
@@ -511,6 +528,32 @@ export function formatReps(x) {
   return (x.drop ? "d" : "") + body;
 }
 
+// Separate Left and Right rep inputs for unilateral exercises ("Single ...").
+// Accepts either both sides (e.g. "10" and "9" -> { reps: 9, repsL: 10, repsR: 9 })
+// or a single side if only one box is filled (e.g. "10" and "" -> { reps: 10, side: "L" }).
+export function parseSideEntry(leftText, rightText) {
+  const lt = String(leftText ?? "").trim();
+  const rt = String(rightText ?? "").trim();
+  if (!lt && !rt) return null;
+  const parseOne = (t) => {
+    const p = parseReps(t);
+    if (!p || p.repsL != null || p.repsR != null || p.side || p.drop) return null;
+    return p;
+  };
+  if (lt && rt) {
+    const L = parseOne(lt), R = parseOne(rt);
+    if (!L || !R) return null;
+    const out = { reps: Math.min(L.reps, R.reps), repsL: L.reps, repsR: R.reps };
+    const extra = n2((L.extra || 0) + (R.extra || 0));
+    if (extra) out.extra = extra;
+    if (L.hard || R.hard) out.hard = true;
+    return out;
+  }
+  const one = parseOne(lt || rt);
+  if (!one) return null;
+  return { ...one, side: lt ? "L" : "R" };
+}
+
 // The same, as a screen reader should say it.
 export function spokenReps(x) {
   const r = (v) => `${n2(v)} ${n2(v) === 1 ? "rep" : "reps"}`;
@@ -518,6 +561,7 @@ export function spokenReps(x) {
   if (x.extra) parts.push(`plus ${n2(x.extra)} extra`);
   if (x.side) parts.push(x.side === "R" ? "right side" : "left side");
   if (x.hard) parts.push("hard");
+  if (x.warmup) parts.push("warm-up");
   if (x.drop) parts.push("drop set");
   return parts.join(", ");
 }
@@ -528,13 +572,13 @@ export function fmtLoad(kg, unit = "kg") {
   return String(+v.toFixed(1));
 }
 
-// One logged set for a list: "45×7.4H", "BW×10", "BW+10×8", "d35×6".
+// One logged set for a list: "45×7.4H", "BW×10", "BW+10×8", "d35×6", "W 95×10".
 export function fmtSet(x, unit = "kg", ex = null) {
   const reps = formatReps({ ...x, drop: false });
-  const d = x.drop ? "d" : "";
-  if (x.bw) return `${d}BW${x.w ? "+" + fmtLoad(x.w, unit) : ""}×${reps}`;
-  if (!x.w && ex && !ex.inc) return d + reps;
-  return `${d}${fmtLoad(x.w, unit)}×${reps}`;
+  const pre = x.drop ? "d" : x.warmup ? "W " : "";
+  if (x.bw) return `${pre}BW${x.w ? "+" + fmtLoad(x.w, unit) : ""}×${reps}`;
+  if (!x.w && ex && !ex.inc) return pre + reps;
+  return `${pre}${fmtLoad(x.w, unit)}×${reps}`;
 }
 
 // ---------- workout history import ----------
@@ -556,6 +600,7 @@ export function cleanSet(x, known) {
   if (okNum(x.extra, 0.01, 100)) out.extra = n2(x.extra);
   if (x.hard === true) out.hard = true;
   if (x.drop === true) out.drop = true;
+  if (x.warmup === true && !out.drop) out.warmup = true;
   if (x.side === "L" || x.side === "R") out.side = x.side;
   if (okNum(x.repsL, 0, 999) && okNum(x.repsR, 0, 999)) { out.repsL = n2(x.repsL); out.repsR = n2(x.repsR); }
   if (x.bw === true) out.bw = true;
@@ -683,6 +728,35 @@ export function emptiedBy(sets, i) {
   return sets.some((y, j) => j !== i && y.exId === x.exId) ? null : x.exId;
 }
 
+// Remove set `i` from a day's sets. If the next remaining set of the same
+// exercise becomes its first set, it can no longer be a drop set.
+export function removeSetAt(sets, i) {
+  const target = sets[i];
+  if (!target) return [...sets];
+  const next = sets.filter((_, j) => j !== i);
+  const firstIdx = next.findIndex((y) => y.exId === target.exId);
+  if (firstIdx >= 0 && next[firstIdx].drop) {
+    const copy = { ...next[firstIdx] };
+    delete copy.drop;
+    next[firstIdx] = copy;
+  }
+  return next;
+}
+
+// Insert a drop set right after `afterIndex` (and any consecutive drop sets
+// already attached to that parent set of the same exercise).
+export function insertDropSet(sets, afterIndex, dropSet) {
+  const parent = sets[afterIndex];
+  if (!parent || dropSet.exId !== parent.exId) return [...sets, dropSet];
+  let pos = afterIndex + 1;
+  while (pos < sets.length && sets[pos].exId === parent.exId && sets[pos].drop) pos++;
+  const clean = { ...dropSet, drop: true };
+  delete clean.warmup;
+  const out = [...sets];
+  out.splice(pos, 0, clean);
+  return out;
+}
+
 // Sessions grouped by local day, newest first: { key, sessions, sets (count), exIds }.
 export function groupDays(sessions) {
   const by = new Map();
@@ -771,7 +845,7 @@ export function parseSetEntry(text) {
 // The sets an entry adds to `exId`: `count` copies, the weight from the entry (or
 // the weight box, typed in `unit`), in kg to 3 decimals. hard means 0 in reserve;
 // RIR is otherwise not asked for (null). A drop set needs a set before it.
-export function entrySets(exId, entry, weightText = "", unit = "kg", hasBefore = false) {
+export function entrySets(exId, entry, weightText = "", unit = "kg", hasBefore = false, { warmup = false, drop = false } = {}) {
   let w = entry.w;
   let wUnit = entry.unit || unit;
   if (w == null) { w = parseFloat(cleanSetInput("w", weightText)); wUnit = unit; }
@@ -780,7 +854,10 @@ export function entrySets(exId, entry, weightText = "", unit = "kg", hasBefore =
   const out = [];
   for (let i = 0; i < entry.count; i++) {
     const f = { ...flags };
+    if (drop) f.drop = true;
     if (!hasBefore && i === 0) delete f.drop;
+    if (warmup && !f.drop) f.warmup = true;
+    else delete f.warmup;
     out.push({ exId, w: kg, reps, rir: f.hard ? 0 : null, ...f });
   }
   return out;

@@ -186,3 +186,29 @@ test("cleanSetInput reads full-width digits and comma decimals in every set box"
   assert.equal(L.cleanSetInput("rir", "2a"), "2");
   assert.equal(L.cleanSetInput("w", ""), "");
 });
+
+test("warm-up sets do not count toward hard sets, PRs, or double progression", () => {
+  const warm = { exId: "bench", w: 40, reps: 12, rir: null, warmup: true };
+  const work = set("bench", 60, 10, 2);
+  const s1 = sess("a", 0, [warm, warm, work, work, work]);
+  // Only the 3 working sets count toward chest/triceps.
+  const acc = L.loggedSets([s1], T0 - DAY, T0 + DAY);
+  assert.equal(acc.chest, 3);
+  assert.equal(acc.triceps, 1.5);
+  // Warm-up-only higher weight does not set a PR or skew progression.
+  const s2 = sess("b", 3, [{ exId: "bench", w: 120, reps: 10, rir: 0, warmup: true }]);
+  assert.deepEqual(L.records([s1, s2]), []);
+  // Progression uses working sets from s1 (and lb step by default).
+  const sug = L.suggest("bench", slot, [s1, s2]);
+  assert.equal(sug.w, 62.5);
+  assert.match(sug.why, /5 lb/);
+  // fmtSet, spokenReps, cleanSet and collectSets handle warmup cleanly.
+  assert.equal(L.fmtSet({ w: 45 / L.LB_PER_KG, reps: 10, warmup: true }, "lb"), "W 45×10");
+  assert.match(L.spokenReps({ reps: 10, warmup: true }), /warm-up/);
+  const known = new Set(["bench"]);
+  assert.equal(L.cleanSet({ exId: "bench", w: 40, reps: 10, warmup: true }, known).warmup, true);
+  assert.equal(L.cleanSet({ exId: "bench", w: 40, reps: 10, warmup: true, drop: true }, known).warmup, undefined);
+  const draft = { entries: [{ exId: "bench", slot, sets: [{ w: "95", reps: "10", rir: "", warmup: true }, { w: "135", reps: "8", rir: "" }, { w: "105", reps: "6", rir: "", drop: true }] }] };
+  const collected = L.collectSets(draft, "lb");
+  assert.deepEqual(collected.map((x) => [!!x.warmup, !!x.drop]), [[true, false], [false, false], [false, true]]);
+});

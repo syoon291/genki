@@ -10,7 +10,7 @@ let rerender = () => {};
 export function setScanRerender(fn) { rerender = fn; }
 
 const UNIT_KEY = "scanUnit";
-const getUnit = async () => ((await db.getMeta(UNIT_KEY, "lb")) === "kg" ? "kg" : "lb");
+const getUnit = async () => "lb";
 
 function fmtDay(key, opts = { weekday: "short", month: "short", day: "numeric" }) {
   const [y, m, d] = key.split("-").map(Number);
@@ -144,11 +144,10 @@ async function openScan(id, { fromHistory = false } = {}) {
       await db.put("bodyScans", record);
       // Moving a scan to another day or time: drop the old record (after the new one is safe).
       if (existing && existing.id !== scan.id) await db.del("bodyScans", existing.id);
-      await db.setMeta(UNIT_KEY, scan.unit);
       const before = sortScans(all.filter((s) => s.id !== scan.id && s.id !== existing?.id && (s.date < scan.date || (s.date === scan.date && (s.time ?? "") < (scan.time ?? "")))));
       rerender();
       if (fromHistory) await openHistory(); else closePanel();
-      announce(scanMessage(record, before[before.length - 1] ?? null, scan.unit));
+      announce(scanMessage(record, before[before.length - 1] ?? null, "lb"));
     },
   };
   if (document.querySelector("#panel-dialog").open) swapPanel(html, handlers); else openPanel(html, handlers);
