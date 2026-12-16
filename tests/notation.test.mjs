@@ -49,28 +49,27 @@ test("e1rm uses fractional reps; extra reps count toward load moved", () => {
 });
 
 test("fmtLoad keeps pound weights as typed; fmtSet writes a set for a list", () => {
-  const kg = +(L.toKg(92, "lb")).toFixed(3);
-  assert.equal(L.fmtLoad(kg, "lb"), "92");
-  assert.equal(L.fmtSet({ w: kg, reps: 7.4, hard: true }, "lb"), "92×7.4H");
+  assert.equal(L.fmtLoad(92, "lb"), "92");
+  assert.equal(L.fmtSet({ w: 92, reps: 7.4, hard: true }, "lb"), "92×7.4H");
   assert.equal(L.fmtSet({ w: 0, reps: 10, bw: true }, "lb"), "BW×10");
-  assert.equal(L.fmtSet({ w: 10, reps: 6, drop: true }, "kg"), "d10×6");
-  assert.equal(L.fmtSet({ w: 0, reps: 12 }, "kg", L.BY_ID["push-up"]), "12");
+  assert.equal(L.fmtSet({ w: 25, reps: 6, drop: true }, "lb"), "d25×6");
+  assert.equal(L.fmtSet({ w: 0, reps: 12 }, "lb", L.BY_ID["push-up"]), "12");
 });
 
 test("collectSets takes notation: hard means 0 in reserve, a first set cannot be a drop set", () => {
   const slot = { sets: 3, lo: 6, hi: 10, rir: 2, rest: 90 };
   const d = { entries: [{ exId: "bench", slot, sets: [
-    { w: "60", reps: "d8", rir: "", done: true },
-    { w: "60", reps: "7.4H", rir: "", done: true },
-    { w: "45", reps: "d5.5", rir: "", done: true },
-    { w: "60", reps: "nope", rir: "", done: false },
-    { w: "60", reps: "6+1", rir: "1", done: true },
+    { w: "135", reps: "d8", rir: "", done: true },
+    { w: "135", reps: "7.4H", rir: "", done: true },
+    { w: "95", reps: "d5.5", rir: "", done: true },
+    { w: "135", reps: "nope", rir: "", done: false },
+    { w: "135", reps: "6+1", rir: "1", done: true },
   ] }] };
-  assert.deepEqual(L.collectSets(d, "kg"), [
-    { exId: "bench", w: 60, reps: 8, rir: 2 },
-    { exId: "bench", w: 60, reps: 7.4, rir: 0, hard: true },
-    { exId: "bench", w: 45, reps: 5.5, rir: 2, drop: true },
-    { exId: "bench", w: 60, reps: 6, rir: 1, extra: 1 },
+  assert.deepEqual(L.collectSets(d, "lb"), [
+    { exId: "bench", w: 135, reps: 8, rir: 2 },
+    { exId: "bench", w: 135, reps: 7.4, rir: 0, hard: true },
+    { exId: "bench", w: 95, reps: 5.5, rir: 2, drop: true },
+    { exId: "bench", w: 135, reps: 6, rir: 1, extra: 1 },
   ]);
 });
 
@@ -140,10 +139,10 @@ test("convertHistory reads the raw reps with the app's notation, in pounds", () 
   assert.equal(s.id, "h-2023-03-01-1");
   assert.deepEqual(s.sets.map((x) => x.exId), ["x-test-curl", "x-test-curl", "x-test-curl", "x-test-curl", "x-test-pullups"]);
   assert.equal(s.sets[0].reps, 9.7);
-  assert.equal(s.sets[0].w, +(25 / L.LB_PER_KG).toFixed(3));
+  assert.equal(s.sets[0].w, 25);
   assert.deepEqual([s.sets[1].side, s.sets[1].extra, s.sets[1].hard], ["R", 1, undefined]);
   assert.deepEqual([s.sets[2].drop, s.sets[2].hard, s.sets[2].rir], [true, true, 0]);
-  assert.deepEqual([s.sets[3].w, s.sets[3].repsR, s.sets[3].repsL], [20, 10, 8]);
+  assert.deepEqual([s.sets[3].w, s.sets[3].repsR, s.sets[3].repsL], [+(20 * L.LB_PER_KG).toFixed(2), 10, 8]);
   assert.deepEqual([s.sets[4].bw, s.sets[4].reps, s.sets[4].note], [true, 8, "slow"]);
   // What it writes is what the app accepts.
   const d = L.fromHistoryFile(JSON.stringify(f));

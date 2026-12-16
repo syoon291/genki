@@ -2,75 +2,75 @@
 // exercise library, the plan generator, double progression, estimated 1RM,
 // volume per muscle, records and the CSV export. Pure functions only (no DOM,
 // no IndexedDB), so they run under `node --test` as well as in the browser.
-// Weights are stored in kg; lb is only a display unit.
+// Weights are stored in lb (pounds).
 
 export const MUSCLES = ["chest", "back", "shoulders", "biceps", "triceps", "quads", "hamstrings", "glutes", "calves", "core"];
 
 // p = movement pattern, eq = equipment it needs, pri/sec = primary and secondary muscles,
-// c = compound, inc = smallest sensible load jump in kg (0 = progress with reps instead).
+// c = compound, inc = smallest sensible load jump in lb (0 = progress with reps instead).
 export const EX = [
-  { id: "back-squat", name: "Back squat", p: "squat", eq: ["gym"], pri: ["quads", "glutes"], sec: ["core"], c: 1, inc: 2.5 },
-  { id: "front-squat", name: "Front squat", p: "squat", eq: ["gym"], pri: ["quads"], sec: ["glutes", "core"], c: 1, inc: 2.5 },
-  { id: "goblet-squat", name: "Goblet squat", p: "squat", eq: ["db"], pri: ["quads", "glutes"], sec: ["core"], c: 1, inc: 2 },
+  { id: "back-squat", name: "Back squat", p: "squat", eq: ["gym"], pri: ["quads", "glutes"], sec: ["core"], c: 1, inc: 5 },
+  { id: "front-squat", name: "Front squat", p: "squat", eq: ["gym"], pri: ["quads"], sec: ["glutes", "core"], c: 1, inc: 5 },
+  { id: "goblet-squat", name: "Goblet squat", p: "squat", eq: ["db"], pri: ["quads", "glutes"], sec: ["core"], c: 1, inc: 5 },
   { id: "bw-squat", name: "Tempo bodyweight squat", p: "squat", eq: ["bw"], pri: ["quads", "glutes"], sec: [], c: 1, inc: 0 },
 
-  { id: "deadlift", name: "Deadlift", p: "hinge", eq: ["gym"], pri: ["hamstrings", "glutes"], sec: ["back", "core"], c: 1, inc: 5 },
-  { id: "rdl", name: "Romanian deadlift", p: "hinge", eq: ["gym"], pri: ["hamstrings", "glutes"], sec: ["back"], c: 1, inc: 2.5 },
-  { id: "db-rdl", name: "Dumbbell Romanian deadlift", p: "hinge", eq: ["db"], pri: ["hamstrings", "glutes"], sec: ["back"], c: 1, inc: 2 },
-  { id: "hip-thrust", name: "Hip thrust", p: "hinge", eq: ["gym", "db"], pri: ["glutes"], sec: ["hamstrings"], c: 1, inc: 2.5 },
+  { id: "deadlift", name: "Deadlift", p: "hinge", eq: ["gym"], pri: ["hamstrings", "glutes"], sec: ["back", "core"], c: 1, inc: 10 },
+  { id: "rdl", name: "Romanian deadlift", p: "hinge", eq: ["gym"], pri: ["hamstrings", "glutes"], sec: ["back"], c: 1, inc: 5 },
+  { id: "db-rdl", name: "Dumbbell Romanian deadlift", p: "hinge", eq: ["db"], pri: ["hamstrings", "glutes"], sec: ["back"], c: 1, inc: 5 },
+  { id: "hip-thrust", name: "Hip thrust", p: "hinge", eq: ["gym", "db"], pri: ["glutes"], sec: ["hamstrings"], c: 1, inc: 5 },
   { id: "sl-rdl", name: "Single-leg RDL", p: "hinge", eq: ["bw"], pri: ["hamstrings", "glutes"], sec: ["core"], c: 1, inc: 0 },
   { id: "sl-bridge", name: "Single-leg glute bridge", p: "hinge", eq: ["bw"], pri: ["glutes"], sec: ["hamstrings"], c: 0, inc: 0 },
 
-  { id: "bss", name: "Bulgarian split squat", p: "lunge", eq: ["db", "bw"], pri: ["quads", "glutes"], sec: [], c: 1, inc: 2 },
-  { id: "walking-lunge", name: "Walking lunge", p: "lunge", eq: ["db", "bw"], pri: ["quads", "glutes"], sec: ["hamstrings"], c: 1, inc: 2 },
+  { id: "bss", name: "Bulgarian split squat", p: "lunge", eq: ["db", "bw"], pri: ["quads", "glutes"], sec: [], c: 1, inc: 5 },
+  { id: "walking-lunge", name: "Walking lunge", p: "lunge", eq: ["db", "bw"], pri: ["quads", "glutes"], sec: ["hamstrings"], c: 1, inc: 5 },
 
-  { id: "leg-press", name: "Leg press", p: "quad", eq: ["gym"], pri: ["quads"], sec: ["glutes"], c: 1, inc: 5 },
-  { id: "leg-ext", name: "Leg extension", p: "quad", eq: ["gym"], pri: ["quads"], sec: [], c: 0, inc: 2.5 },
-  { id: "step-up", name: "Step-up", p: "quad", eq: ["db", "bw"], pri: ["quads"], sec: ["glutes"], c: 1, inc: 2 },
+  { id: "leg-press", name: "Leg press", p: "quad", eq: ["gym"], pri: ["quads"], sec: ["glutes"], c: 1, inc: 10 },
+  { id: "leg-ext", name: "Leg extension", p: "quad", eq: ["gym"], pri: ["quads"], sec: [], c: 0, inc: 5 },
+  { id: "step-up", name: "Step-up", p: "quad", eq: ["db", "bw"], pri: ["quads"], sec: ["glutes"], c: 1, inc: 5 },
 
-  { id: "leg-curl", name: "Seated leg curl", p: "ham", eq: ["gym"], pri: ["hamstrings"], sec: [], c: 0, inc: 2.5 },
+  { id: "leg-curl", name: "Seated leg curl", p: "ham", eq: ["gym"], pri: ["hamstrings"], sec: [], c: 0, inc: 5 },
   { id: "nordic", name: "Assisted Nordic curl", p: "ham", eq: ["bw"], pri: ["hamstrings"], sec: [], c: 0, inc: 0 },
   { id: "slide-curl", name: "Sliding leg curl", p: "ham", eq: ["bw"], pri: ["hamstrings"], sec: ["glutes"], c: 0, inc: 0 },
 
-  { id: "bench", name: "Bench press", p: "hpush", eq: ["gym"], pri: ["chest"], sec: ["triceps", "shoulders"], c: 1, inc: 2.5 },
-  { id: "incline-db", name: "Incline dumbbell press", p: "hpush", eq: ["db"], pri: ["chest"], sec: ["shoulders", "triceps"], c: 1, inc: 2 },
-  { id: "db-bench", name: "Dumbbell bench press", p: "hpush", eq: ["db"], pri: ["chest"], sec: ["triceps", "shoulders"], c: 1, inc: 2 },
+  { id: "bench", name: "Bench press", p: "hpush", eq: ["gym"], pri: ["chest"], sec: ["triceps", "shoulders"], c: 1, inc: 5 },
+  { id: "incline-db", name: "Incline dumbbell press", p: "hpush", eq: ["db"], pri: ["chest"], sec: ["shoulders", "triceps"], c: 1, inc: 5 },
+  { id: "db-bench", name: "Dumbbell bench press", p: "hpush", eq: ["db"], pri: ["chest"], sec: ["triceps", "shoulders"], c: 1, inc: 5 },
   { id: "push-up", name: "Push-up", p: "hpush", eq: ["bw"], pri: ["chest"], sec: ["triceps", "shoulders"], c: 1, inc: 0 },
   { id: "deficit-push-up", name: "Deficit push-up", p: "hpush", eq: ["bw"], pri: ["chest"], sec: ["triceps", "shoulders"], c: 1, inc: 0 },
 
-  { id: "ohp", name: "Overhead press", p: "vpush", eq: ["gym"], pri: ["shoulders"], sec: ["triceps", "core"], c: 1, inc: 2.5 },
-  { id: "db-shoulder", name: "Seated dumbbell shoulder press", p: "vpush", eq: ["db"], pri: ["shoulders"], sec: ["triceps"], c: 1, inc: 2 },
+  { id: "ohp", name: "Overhead press", p: "vpush", eq: ["gym"], pri: ["shoulders"], sec: ["triceps", "core"], c: 1, inc: 5 },
+  { id: "db-shoulder", name: "Seated dumbbell shoulder press", p: "vpush", eq: ["db"], pri: ["shoulders"], sec: ["triceps"], c: 1, inc: 5 },
   { id: "pike", name: "Pike push-up", p: "vpush", eq: ["bw"], pri: ["shoulders"], sec: ["triceps"], c: 1, inc: 0 },
 
-  { id: "bb-row", name: "Barbell row", p: "hpull", eq: ["gym"], pri: ["back"], sec: ["biceps"], c: 1, inc: 2.5 },
-  { id: "cable-row", name: "Seated cable row", p: "hpull", eq: ["gym"], pri: ["back"], sec: ["biceps"], c: 1, inc: 2.5 },
-  { id: "db-row", name: "One-arm dumbbell row", p: "hpull", eq: ["db"], pri: ["back"], sec: ["biceps"], c: 1, inc: 2 },
+  { id: "bb-row", name: "Barbell row", p: "hpull", eq: ["gym"], pri: ["back"], sec: ["biceps"], c: 1, inc: 5 },
+  { id: "cable-row", name: "Seated cable row", p: "hpull", eq: ["gym"], pri: ["back"], sec: ["biceps"], c: 1, inc: 5 },
+  { id: "db-row", name: "One-arm dumbbell row", p: "hpull", eq: ["db"], pri: ["back"], sec: ["biceps"], c: 1, inc: 5 },
   { id: "inverted-row", name: "Inverted row", p: "hpull", eq: ["bw"], pri: ["back"], sec: ["biceps"], c: 1, inc: 0 },
 
-  { id: "pulldown", name: "Lat pulldown", p: "vpull", eq: ["gym"], pri: ["back"], sec: ["biceps"], c: 1, inc: 2.5 },
+  { id: "pulldown", name: "Lat pulldown", p: "vpull", eq: ["gym"], pri: ["back"], sec: ["biceps"], c: 1, inc: 5 },
   { id: "pull-up", name: "Pull-up", p: "vpull", eq: ["gym", "bw"], pri: ["back"], sec: ["biceps"], c: 1, inc: 0 },
-  { id: "db-pullover", name: "Dumbbell pullover", p: "vpull", eq: ["db"], pri: ["back"], sec: ["chest"], c: 0, inc: 2 },
+  { id: "db-pullover", name: "Dumbbell pullover", p: "vpull", eq: ["db"], pri: ["back"], sec: ["chest"], c: 0, inc: 5 },
 
-  { id: "cable-fly", name: "Cable fly", p: "fly", eq: ["gym"], pri: ["chest"], sec: [], c: 0, inc: 2.5 },
-  { id: "db-fly", name: "Dumbbell fly", p: "fly", eq: ["db"], pri: ["chest"], sec: [], c: 0, inc: 1 },
+  { id: "cable-fly", name: "Cable fly", p: "fly", eq: ["gym"], pri: ["chest"], sec: [], c: 0, inc: 5 },
+  { id: "db-fly", name: "Dumbbell fly", p: "fly", eq: ["db"], pri: ["chest"], sec: [], c: 0, inc: 2.5 },
   { id: "slow-push-up", name: "Slow-eccentric push-up", p: "fly", eq: ["bw"], pri: ["chest"], sec: ["triceps"], c: 0, inc: 0 },
 
-  { id: "lateral", name: "Dumbbell lateral raise", p: "lateral", eq: ["db"], pri: ["shoulders"], sec: [], c: 0, inc: 1 },
-  { id: "cable-lateral", name: "Cable lateral raise", p: "lateral", eq: ["gym"], pri: ["shoulders"], sec: [], c: 0, inc: 1 },
+  { id: "lateral", name: "Dumbbell lateral raise", p: "lateral", eq: ["db"], pri: ["shoulders"], sec: [], c: 0, inc: 2.5 },
+  { id: "cable-lateral", name: "Cable lateral raise", p: "lateral", eq: ["gym"], pri: ["shoulders"], sec: [], c: 0, inc: 2.5 },
   { id: "y-raise", name: "Prone Y-raise", p: "lateral", eq: ["bw"], pri: ["shoulders"], sec: ["back"], c: 0, inc: 0 },
 
-  { id: "ez-curl", name: "EZ-bar curl", p: "biceps", eq: ["gym"], pri: ["biceps"], sec: [], c: 0, inc: 2.5 },
-  { id: "db-curl", name: "Dumbbell curl", p: "biceps", eq: ["db"], pri: ["biceps"], sec: [], c: 0, inc: 1 },
+  { id: "ez-curl", name: "EZ-bar curl", p: "biceps", eq: ["gym"], pri: ["biceps"], sec: [], c: 0, inc: 5 },
+  { id: "db-curl", name: "Dumbbell curl", p: "biceps", eq: ["db"], pri: ["biceps"], sec: [], c: 0, inc: 2.5 },
   { id: "chin-up", name: "Chin-up", p: "biceps", eq: ["bw"], pri: ["biceps", "back"], sec: [], c: 1, inc: 0 },
 
-  { id: "pushdown", name: "Cable pushdown", p: "triceps", eq: ["gym"], pri: ["triceps"], sec: [], c: 0, inc: 2.5 },
-  { id: "oh-ext", name: "Overhead dumbbell extension", p: "triceps", eq: ["db"], pri: ["triceps"], sec: [], c: 0, inc: 1 },
+  { id: "pushdown", name: "Cable pushdown", p: "triceps", eq: ["gym"], pri: ["triceps"], sec: [], c: 0, inc: 5 },
+  { id: "oh-ext", name: "Overhead dumbbell extension", p: "triceps", eq: ["db"], pri: ["triceps"], sec: [], c: 0, inc: 2.5 },
   { id: "bench-dip", name: "Bench dip", p: "triceps", eq: ["bw"], pri: ["triceps"], sec: ["chest"], c: 0, inc: 0 },
 
-  { id: "calf-raise", name: "Standing calf raise", p: "calves", eq: ["gym", "db"], pri: ["calves"], sec: [], c: 0, inc: 2.5 },
+  { id: "calf-raise", name: "Standing calf raise", p: "calves", eq: ["gym", "db"], pri: ["calves"], sec: [], c: 0, inc: 5 },
   { id: "sl-calf", name: "Single-leg calf raise", p: "calves", eq: ["bw"], pri: ["calves"], sec: [], c: 0, inc: 0 },
 
-  { id: "cable-crunch", name: "Cable crunch", p: "core", eq: ["gym"], pri: ["core"], sec: [], c: 0, inc: 2.5 },
+  { id: "cable-crunch", name: "Cable crunch", p: "core", eq: ["gym"], pri: ["core"], sec: [], c: 0, inc: 5 },
   { id: "knee-raise", name: "Hanging knee raise", p: "core", eq: ["gym", "bw"], pri: ["core"], sec: [], c: 0, inc: 0 },
   { id: "dead-bug", name: "Dead bug", p: "core", eq: ["bw"], pri: ["core"], sec: [], c: 0, inc: 0 },
 ];
@@ -205,7 +205,7 @@ export function suggest(exId, slot, sessions) {
   const below = work.filter((x) => x.reps < slot.lo).length;
   if (work.length && work.every((x) => x.reps >= slot.hi)) {
     if (!ex.inc) return { w, reps: slot.hi + 1, why: "Top of the range on every set: add a rep or slow the tempo." };
-    return { w: w + ex.inc, reps: slot.lo, why: `Top of the range on every set last time: add ${ex.inc} kg.` };
+    return { w: w + ex.inc, reps: slot.lo, why: `Top of the range on every set last time: add ${ex.inc} lb.` };
   }
   if (below > work.length / 2 && ex.inc) return { w: round(w * 0.9, ex.inc), reps: slot.lo, why: "Missed the range on most sets: drop about 10% and build back." };
   const bestReps = Math.max(...work.map((x) => x.reps));
@@ -260,8 +260,8 @@ export function records(sessions) {
   return prs.sort((a, b) => new Date(b.date) - new Date(a.date));
 }
 
-export function toCSV(sessions, unit, names = {}) {
-  const f = unit === "lb" ? 2.20462 : 1;
+export function toCSV(sessions, unit = "lb", names = {}) {
+  const f = unit === "kg" ? 1 / LB_PER_KG : 1;
   const q = (v) => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
   // Text a spreadsheet would run as a formula (=, +, -, @ first) is kept as text.
   const txt = (v) => /^[=+\-@\t\r]/.test(String(v)) ? `'${v}` : v;
@@ -283,43 +283,43 @@ export function toCSV(sessions, unit, names = {}) {
 export const LB_PER_KG = 2.20462;
 export const UNITS = ["kg", "lb"];
 
-// kg -> the shown number in `unit`, rounded to a step a plate set can make:
-// 0.5 kg, or 2.5 lb for small-jump exercises (inc under 2.5 kg) and 5 lb otherwise.
-export function fmtWeight(kg, unit = "kg", ex = null) {
-  if (kg == null || kg === "") return "";
-  const v = unit === "lb" ? kg * LB_PER_KG : kg;
-  const step = unit === "lb" ? (ex && ex.inc && ex.inc < 2.5 ? 2.5 : 5) : 0.5;
+// Stored lb -> the shown number in `unit`, rounded to a step a plate set can make:
+// 2.5 lb for small-jump exercises (inc under 5 lb) and 5 lb otherwise, or 0.5 kg.
+export function fmtWeight(lb, unit = "lb", ex = null) {
+  if (lb == null || lb === "") return "";
+  const v = unit === "kg" ? lb / LB_PER_KG : lb;
+  const step = unit === "kg" ? 0.5 : (ex && ex.inc && ex.inc < 5 ? 2.5 : 5);
   return String(+(Math.round(v / step) * step).toFixed(1));
 }
+export const toLb = (v, unit = "lb") => (unit === "kg" ? v * LB_PER_KG : v);
 export const toKg = (v, unit = "kg") => (unit === "lb" ? v / LB_PER_KG : v);
 
 // Rough session length: each set's rest plus ~40 s under the bar, plus a warm-up.
 export const estMinutes = (day) => day.slots.reduce((a, s) => a + (s.sets * (s.rest + 40)) / 60, 0) + 5;
 
-// Load moved in a session: weight x reps over every set (kg).
+// Load moved in a session: weight x reps over every set (lb).
 // Extra reps (the "+1" of "7+1H") count as load moved, not toward the 1RM.
 export const setLoad = (x) => (x.w || 0) * ((x.reps || 0) + (x.extra || 0));
 export const sessionVolume = (session) => session.sets.reduce((a, x) => a + setLoad(x), 0);
 
 // A new in-progress session for plan day `i`: one row per planned set, the
 // weight pre-filled from the progression suggestion (as text in `unit`).
-export function newDraft(plan, i, sessions, unit = "kg", now = Date.now()) {
+export function newDraft(plan, i, sessions, unit = "lb", now = Date.now()) {
   const day = plan.schedule[i];
   return {
     dayIdx: i, day: day.name, started: now,
     entries: day.slots.map((slot) => ({ exId: slot.exId, slot, sets: Array.from({ length: slot.sets }, () => ({ w: prefill(slot.exId, slot, sessions, unit), reps: "", rir: "", done: false })) })),
   };
 }
-export function prefill(exId, slot, sessions, unit = "kg") {
+export function prefill(exId, slot, sessions, unit = "lb") {
   const sug = suggest(exId, slot, sessions), ex = BY_ID[exId];
   return sug.w != null && ex && ex.inc ? fmtWeight(sug.w, unit, ex) : "";
 }
 
 // The sets worth saving from a draft: rows whose reps parse (rep notation,
-// below) to more than 0. Weights typed in `unit` become kg (3 decimals, so a
-// pound weight reads back exactly); a blank RIR takes the slot's target, or 0
-// on a set marked hard. A drop set needs a set before it.
-export function collectSets(draft, unit = "kg") {
+// below) to more than 0. Weights are stored in lb (2 decimals); a blank RIR
+// takes the slot's target, or 0 on a set marked hard. A drop set needs a set before it.
+export function collectSets(draft, unit = "lb") {
   const sets = [];
   for (const e of draft.entries) {
     let first = true;
@@ -329,9 +329,10 @@ export function collectSets(draft, unit = "kg") {
       const w = parseFloat(x.w);
       const rir = x.rir === "" || x.rir == null ? (p.hard ? 0 : e.slot.rir) : parseInt(x.rir, 10);
       const { reps, ...flags } = p;
+      if (x.drop) flags.drop = true;
       if (first) delete flags.drop;
       first = false;
-      sets.push({ exId: e.exId, w: Number.isFinite(w) && w > 0 ? +toKg(w, unit).toFixed(3) : 0, reps, rir: Number.isFinite(rir) ? rir : null, ...flags });
+      sets.push({ exId: e.exId, w: Number.isFinite(w) && w > 0 ? +toLb(w, unit).toFixed(2) : 0, reps, rir: Number.isFinite(rir) ? rir : null, ...flags });
     }
   }
   return sets;
@@ -522,14 +523,14 @@ export function spokenReps(x) {
   return parts.join(", ");
 }
 
-// A weight as logged, to 0.1 of the unit (45 lb stays 45, not the nearest plate step).
-export function fmtLoad(kg, unit = "kg") {
-  const v = unit === "lb" ? (kg || 0) * LB_PER_KG : kg || 0;
+// A weight as logged, to 0.1 of the unit (stored in lb; 45 stays 45).
+export function fmtLoad(lb, unit = "lb") {
+  const v = unit === "kg" ? (lb || 0) / LB_PER_KG : lb || 0;
   return String(+v.toFixed(1));
 }
 
 // One logged set for a list: "45×7.4H", "BW×10", "BW+10×8", "d35×6".
-export function fmtSet(x, unit = "kg", ex = null) {
+export function fmtSet(x, unit = "lb", ex = null) {
   const reps = formatReps({ ...x, drop: false });
   const d = x.drop ? "d" : "";
   if (x.bw) return `${d}BW${x.w ? "+" + fmtLoad(x.w, unit) : ""}×${reps}`;
@@ -683,6 +684,40 @@ export function emptiedBy(sets, i) {
   return sets.some((y, j) => j !== i && y.exId === x.exId) ? null : x.exId;
 }
 
+// A day's sets without set `i`. When that leaves a drop set as the exercise's
+// first set, it becomes a normal set (a drop set needs a set before it).
+export function removeSetAt(sets, i) {
+  const gone = sets[i];
+  const out = sets.filter((_, j) => j !== i);
+  const first = gone ? out.findIndex((y) => y.exId === gone.exId) : -1;
+  if (first >= 0 && out[first].drop) { const { drop, ...rest } = out[first]; out[first] = rest; }
+  return out;
+}
+
+// A day's sets with `added` placed as drop sets of set `i`: after it and any drop
+// sets it already has, even when another exercise's sets sit in between.
+export function insertDropSets(sets, i, added) {
+  let at = i + 1;
+  for (let j = i + 1; j < sets.length; j++) {
+    if (sets[j].exId !== sets[i].exId) continue;
+    if (!sets[j].drop) break;
+    at = j + 1;
+  }
+  return [...sets.slice(0, at), ...added.map((x) => ({ ...x, drop: true })), ...sets.slice(at)];
+}
+
+// The weight a drop set's box starts with, as text in `unit`: about 20% under the
+// set before (stored in lb), snapped to a sensible plate step (2.5 lb for light
+// loads <= 25 lb, 5 lb otherwise). "" when there is nothing to take off.
+export function dropWeight(lb, unit = "lb") {
+  const v = unit === "kg" ? (lb || 0) / LB_PER_KG : lb || 0;
+  if (!(v > 0)) return "";
+  const step = unit === "kg" ? 2.5 : (v <= 25 ? 2.5 : 5);
+  let w = Math.round((v * 0.8) / step) * step;
+  if (w >= v) w -= step;
+  return w > 0 ? String(+w.toFixed(1)) : "";
+}
+
 // Sessions grouped by local day, newest first: { key, sessions, sets (count), exIds }.
 export function groupDays(sessions) {
   const by = new Map();
@@ -769,19 +804,19 @@ export function parseSetEntry(text) {
 }
 
 // The sets an entry adds to `exId`: `count` copies, the weight from the entry (or
-// the weight box, typed in `unit`), in kg to 3 decimals. hard means 0 in reserve;
-// RIR is otherwise not asked for (null). A drop set needs a set before it.
-export function entrySets(exId, entry, weightText = "", unit = "kg", hasBefore = false) {
+// the weight box, typed in `unit`), stored in lb to 2 decimals. hard means 0 in
+// reserve; RIR is otherwise not asked for (null). A drop set needs a set before it.
+export function entrySets(exId, entry, weightText = "", unit = "lb", hasBefore = false) {
   let w = entry.w;
   let wUnit = entry.unit || unit;
   if (w == null) { w = parseFloat(cleanSetInput("w", weightText)); wUnit = unit; }
-  const kg = Number.isFinite(w) && w > 0 ? +toKg(w, wUnit).toFixed(3) : 0;
+  const lb = Number.isFinite(w) && w > 0 ? +toLb(w, wUnit).toFixed(2) : 0;
   const { reps, ...flags } = entry.set;
   const out = [];
   for (let i = 0; i < entry.count; i++) {
     const f = { ...flags };
     if (!hasBefore && i === 0) delete f.drop;
-    out.push({ exId, w: kg, reps, rir: f.hard ? 0 : null, ...f });
+    out.push({ exId, w: lb, reps, rir: f.hard ? 0 : null, ...f });
   }
   return out;
 }

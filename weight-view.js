@@ -18,7 +18,13 @@ const RANGES = [
 ];
 let range = "3m";
 
+const WEIGHT_VIEW_META = "weightViewUnit";
+const normalizeViewUnit = (u) => (u === "kg" ? "kg" : "lb");
+const toView = (kg, unit) => (unit === "lb" ? kgToLb(kg) : kg);
 const lb = (kg) => `${dec1(kgToLb(kg))} lb`;
+const kgText = (kg) => `${dec1(kg)} kg`;
+const viewVal = (kg, unit) => `${dec1(toView(kg, unit))} ${unit}`;
+const otherVal = (kg, unit) => (unit === "lb" ? kgText(kg) : lb(kg));
 const signed = (n) => `${n >= 0.05 ? "+" : n <= -0.05 ? "−" : "±"}${Math.abs(n).toFixed(1)}`;
 
 function fmtDay(key, opts = { month: "short", day: "numeric" }) {
@@ -45,14 +51,15 @@ export async function syncProfileWeight() {
 // ---------- the card ----------
 
 export async function weightCard(data = null) {
-  const [list, profile] = data
-    ? [data.weighIns, data.getMeta("profile", null)]
-    : await Promise.all([db.getAll("weighIns"), db.getMeta("profile", null)]);
+  const [list, profile, rawUnit] = data
+    ? [data.weighIns, data.getMeta("profile", null), data.getMeta(WEIGHT_VIEW_META, "lb")]
+    : await Promise.all([db.getAll("weighIns"), db.getMeta("profile", null), db.getMeta(WEIGHT_VIEW_META, "lb")]);
+  const unit = normalizeViewUnit(rawUnit);
   if (!list.length) {
     return `<h3>Weight</h3>
     <div class="card empty">
       <p><strong>No weigh-ins yet.</strong></p>
-      <p class="muted small">Weigh in most mornings. Daily weight swings by 0.5-1 kg, so genki tracks the 7-day average.</p>
+      <p class="muted small">Weigh in most mornings (entered in kg, shown in ${unit}). Daily weight swings, so genki tracks the 7-day average.</p>
       <div class="foot-actions tight">
         <button type="button" class="btn" data-act="w-log">Log weight</button>
         <button type="button" class="btn ghost" data-act="w-import">Import CSV</button>
@@ -62,32 +69,39 @@ export async function weightCard(data = null) {
   const goal = profile?.goalKg ?? null;
   const s = summary(list, goal);
   const towardGoal = (d) => (goal !== null && s.start !== null ? Math.sign(d) === Math.sign(goal - s.start) : d < 0);
-  const change = s.weekChange === null
+  const weekDiff = s.weekChange === null ? null : toView(s.weekChange, unit);
+  const change = weekDiff === null
     ? `<span class="hint">Change shows after two weeks</span>`
-    : `<span class="sum-left${Math.abs(s.weekChange) >= 0.05 && towardGoal(s.weekChange) ? " good-text" : ""}">${signed(s.weekChange)} kg</span><span class="hint"> vs last week</span>`;
+    : `<span class="sum-left${Math.abs(s.weekChange) >= 0.05 && towardGoal(s.weekChange) ? " good-text" : ""}">${signed(weekDiff)} ${unit}</span><span class="hint"> vs last week</span>`;
 
   let progress = `<p class="hint">Set a goal weight in <button type="button" class="link-btn inline" data-act="n-profile">Profile &amp; targets</button> to track progress.</p>`;
   if (s.progress) {
     const p = s.progress;
     progress = `<div class="progress">
-      <div class="sum-row small"><span>${p.reached ? "<strong class=\"good-text\">Goal reached</strong>" : `<strong>${dec1(Math.max(0, p.lost))} kg</strong> ${goal < s.start ? "lost" : "gained"}`}</span><span class="muted">${p.reached ? `goal ${dec1(goal)} kg` : `${dec1(p.toGo)} kg to ${dec1(goal)} kg`}</span></div>
+      <div class="sum-row small"><span>${p.reached ? "<strong class=\"good-text\">Goal reached</strong>" : `<strong>${viewVal(Math.max(0, p.lost), unit)}</strong> ${goal < s.start ? "lost" : "gained"}`}</span><span class="muted">${p.reached ? `goal ${viewVal(goal, unit)}` : `${viewVal(p.toGo, unit)} to ${viewVal(goal, unit)}`}</span></div>
       <div class="bar goal" aria-hidden="true"><span style="width:${(p.pct * 100).toFixed(1)}%"></span></div>
-      <p class="hint">From ${dec1(s.start)} kg, your first week's average${profile?.targetDate ? `; target date ${esc(fmtDay(profile.targetDate, { year: "numeric", month: "short", day: "numeric" }))}` : ""}.</p>
+      <p class="hint">From ${viewVal(s.start, unit)}, your first week's average${profile?.targetDate ? `; target date ${esc(fmtDay(profile.targetDate, { year: "numeric", month: "short", day: "numeric" }))}` : ""}.</p>
     </div>`;
   }
 
-  return `<h3>Weight</h3>
+  return `<div class="weight-head-row">
+    <h3>Weight</h3>
+    <div class="unit-seg" role="group" aria-label="Weight display unit">
+      <button type="button" data-act="w-unit" data-unit="lb" aria-pressed="${unit === "lb"}">lb</button>
+      <button type="button" data-act="w-unit" data-unit="kg" aria-pressed="${unit === "kg"}">kg</button>
+    </div>
+  </div>
   <div class="card weight">
     <div class="sum-row">
-      <div><span class="stat-label">7-day average</span><span class="sum-big">${dec1(s.avg)}</span><span class="muted"> kg</span><span class="hint"> · ${lb(s.avg)}</span></div>
+      <div><span class="stat-label">7-day average</span><span class="sum-big">${dec1(toView(s.avg, unit))}</span><span class="muted"> ${unit}</span><span class="hint"> · ${otherVal(s.avg, unit)}</span></div>
       <div class="right">${change}</div>
     </div>
     ${progress}
-    ${chart(list, profile)}
+    ${chart(list, profile, unit)}
     <div class="range" role="group" aria-label="Chart range">
       ${RANGES.map((r) => `<button type="button" data-act="w-range" data-range="${r.id}" aria-pressed="${r.id === range}">${r.label}</button>`).join("")}
     </div>
-    <p class="hint">Last weigh-in ${dec1(s.latest.kg)} kg, ${esc(relDay(s.latest.date))}.</p>
+    <p class="hint">Last weigh-in ${viewVal(s.latest.kg, unit)} (${otherVal(s.latest.kg, unit)}), ${esc(relDay(s.latest.date))}. Logged in kg.</p>
     <div class="foot-actions tight">
       <button type="button" class="btn" data-act="w-log">Log weight</button>
       <button type="button" class="btn ghost" data-act="w-history">History</button>
@@ -97,49 +111,50 @@ export async function weightCard(data = null) {
 
 // ---------- chart ----------
 
-const W = 340, H = 170, PAD = { l: 34, r: 10, t: 10, b: 22 };
+const W = 340, H = 170, PAD = { l: 38, r: 10, t: 10, b: 22 };
 
-function chart(list, profile) {
+function chart(list, profile, unit = "lb") {
   const points = trend(list);
   const last = points[points.length - 1].date;
   const r = RANGES.find((x) => x.id === range);
-  const goal = profile?.goalKg ?? null;
+  const goalKg = profile?.goalKg ?? null;
+  const goal = goalKg !== null ? toView(goalKg, unit) : null;
   const targetDate = profile?.targetDate && validDate(profile.targetDate) ? profile.targetDate : null;
   let from = r.days ? shiftDay(last, -(r.days - 1)) : points[0].date;
   let to = last;
   // "All" runs to the target date, so the plan line shows where it ends.
   if (!r.days && targetDate && targetDate > to) to = targetDate;
   if (from === to) from = shiftDay(to, -6);
-  const shown = points.filter((p) => p.date >= from && p.date <= to);
+  const shown = points.filter((p) => p.date >= from && p.date <= to).map((p) => ({ date: p.date, v: toView(p.kg, unit), avg: toView(p.avg, unit) }));
 
   // The plan: a straight line from the first week's average to the goal on the target date.
-  const s = summary(list, goal);
+  const s = summary(list, goalKg);
   const plan = goal !== null && targetDate && s.start !== null && targetDate > points[0].date
-    ? { a: { date: points[0].date, kg: s.start }, b: { date: targetDate, kg: goal } } : null;
+    ? { a: { date: points[0].date, v: toView(s.start, unit) }, b: { date: targetDate, v: goal } } : null;
 
-  const vals = shown.flatMap((p) => [p.kg, p.avg]);
+  const vals = shown.flatMap((p) => [p.v, p.avg]);
   if (goal !== null) vals.push(goal);
-  const axis = weightAxis(vals.length ? vals : [s.avg]);
+  const axis = weightAxis(vals.length ? vals : [toView(s.avg, unit)]);
   const span = Math.max(1, daysBetween(from, to));
   const x = (d) => PAD.l + (daysBetween(from, d) / span) * (W - PAD.l - PAD.r);
-  const y = (kg) => PAD.t + (1 - (kg - axis.min) / (axis.max - axis.min)) * (H - PAD.t - PAD.b);
+  const y = (v) => PAD.t + (1 - (v - axis.min) / (axis.max - axis.min)) * (H - PAD.t - PAD.b);
   const f = (n) => n.toFixed(1);
 
   const grid = axis.ticks.map((t) => `<line class="grid" x1="${PAD.l}" x2="${W - PAD.r}" y1="${f(y(t))}" y2="${f(y(t))}"/><text class="tick" x="${PAD.l - 6}" y="${f(y(t) + 4)}" text-anchor="end">${dec1(t)}</text>`).join("");
   const xLabels = [from, to].map((d, i) => `<text class="tick" x="${f(i ? W - PAD.r : PAD.l)}" y="${H - 6}" text-anchor="${i ? "end" : "start"}">${esc(fmtDay(d))}</text>`).join("");
   const goalLine = goal !== null && goal >= axis.min && goal <= axis.max
     ? `<line class="goal-line" x1="${PAD.l}" x2="${W - PAD.r}" y1="${f(y(goal))}" y2="${f(y(goal))}"/><text class="tick goal-label" x="${PAD.l + 4}" y="${f(y(goal) - 5)}" text-anchor="start">Goal ${dec1(goal)}</text>` : "";
-  const planLine = plan ? `<line class="plan-line" x1="${f(x(plan.a.date))}" y1="${f(y(plan.a.kg))}" x2="${f(x(plan.b.date))}" y2="${f(y(plan.b.kg))}"/>` : "";
-  const dots = shown.map((p) => `<circle class="dot-kg" cx="${f(x(p.date))}" cy="${f(y(p.kg))}" r="3"/>`).join("");
+  const planLine = plan ? `<line class="plan-line" x1="${f(x(plan.a.date))}" y1="${f(y(plan.a.v))}" x2="${f(x(plan.b.date))}" y2="${f(y(plan.b.v))}"/>` : "";
+  const dots = shown.map((p) => `<circle class="dot-kg" cx="${f(x(p.date))}" cy="${f(y(p.v))}" r="3"/>`).join("");
   const avgPath = shown.length > 1 ? `<polyline class="avg-line" points="${shown.map((p) => `${f(x(p.date))},${f(y(p.avg))}`).join(" ")}"/>` : "";
-  const label = `Weight from ${fmtDay(from)} to ${fmtDay(to)}: ${shown.length} weigh-ins, 7-day average now ${dec1(s.avg)} kg${goal !== null ? `, goal ${dec1(goal)} kg` : ""}.`;
+  const label = `Weight from ${fmtDay(from)} to ${fmtDay(to)}: ${shown.length} weigh-ins, 7-day average now ${viewVal(s.avg, unit)}${goalKg !== null ? `, goal ${viewVal(goalKg, unit)}` : ""}.`;
   return `<figure class="chart">
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">
       <defs><clipPath id="w-plot"><rect x="${PAD.l}" y="${PAD.t}" width="${W - PAD.l - PAD.r}" height="${H - PAD.t - PAD.b}"/></clipPath></defs>
       ${grid}${xLabels}
       <g clip-path="url(#w-plot)">${planLine}${goalLine}${dots}${avgPath}</g>
     </svg>
-    <figcaption class="legend"><span class="key avg">7-day average</span><span class="key kg">Weigh-ins</span>${plan ? `<span class="key plan">Plan to goal</span>` : ""}</figcaption>
+    <figcaption class="legend"><span class="key avg">7-day average (${unit})</span><span class="key kg">Weigh-ins</span>${plan ? `<span class="key plan">Plan to goal</span>` : ""}</figcaption>
   </figure>`;
 }
 
@@ -147,6 +162,7 @@ function chart(list, profile) {
 
 export async function handleWeightClick(act, el) {
   if (act === "w-range") { range = el.dataset.range; rerender(); }
+  else if (act === "w-unit") { await db.setMeta(WEIGHT_VIEW_META, normalizeViewUnit(el.dataset.unit)); rerender(); }
   else if (act === "w-log") await openLog();
   else if (act === "w-history") await openHistory();
   else if (act === "w-import") pickCsv();
@@ -211,12 +227,14 @@ async function openLog(date = dayKey(), { fromHistory = false } = {}) {
 // ---------- history ----------
 
 async function openHistory(message = "", tone = "") {
-  const sorted = sortWeighIns(await db.getAll("weighIns"));
+  const [list, rawUnit] = await Promise.all([db.getAll("weighIns"), db.getMeta(WEIGHT_VIEW_META, "lb")]);
+  const unit = normalizeViewUnit(rawUnit);
+  const sorted = sortWeighIns(list);
   const rows = [...sorted].reverse().map((w) => {
     const avg = averageEnding(sorted, w.date);
     return `<li><button type="button" class="entry" data-act="edit" data-date="${esc(w.date)}">
-      <span class="entry-name">${esc(fmtDay(w.date, { weekday: "short", year: "numeric", month: "short", day: "numeric" }))}<span class="hint">7-day avg ${dec1(avg)} kg</span></span>
-      <span class="entry-num">${dec1(w.kg)} kg<span class="hint">${lb(w.kg)}</span></span>
+      <span class="entry-name">${esc(fmtDay(w.date, { weekday: "short", year: "numeric", month: "short", day: "numeric" }))}<span class="hint">7-day avg ${viewVal(avg, unit)}</span></span>
+      <span class="entry-num">${viewVal(w.kg, unit)}<span class="hint">${otherVal(w.kg, unit)}</span></span>
     </button></li>`;
   }).join("");
   const html = `

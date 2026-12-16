@@ -84,10 +84,10 @@ export function proposeAliases(log) {
 }
 
 // Pounds unless the log says kg ("45s" is 45 lb; a bare number is the same habit).
-function toKg(weight, unit) {
+function toLb(weight, unit) {
   weight = Number(weight);
   if (!(weight > 0)) return 0;
-  return +(unit === "kg" ? weight : weight / LB_PER_KG).toFixed(3);
+  return +(unit === "kg" ? weight * LB_PER_KG : weight).toFixed(2);
 }
 
 function readSet(x, stats) {
@@ -122,7 +122,7 @@ function readSet(x, stats) {
   if (x.weight_label === "bodyweight") set.bw = true;
   // "2 plate": plates, not pounds; how much a plate was is not in the log.
   if (unit === "plate") { set.note = [set.note, `${x.weight} plates`].filter(Boolean).join("; "); set.w = 0; }
-  else set.w = toKg(x.weight, unit);
+  else set.w = toLb(x.weight, unit);
   return set;
 }
 

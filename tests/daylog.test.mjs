@@ -43,20 +43,20 @@ test("parseSetEntry reads one set in rep notation or several as 3x10 @ 135", () 
   for (const bad of ["", "x10", "3x", "30x10", "0x10", "10 @", "10 @ heavy", "8-10", "10 @ 5 @ 6", "ten"]) assert.equal(L.parseSetEntry(bad), null, bad);
 });
 
-test("entrySets makes the sets in kg, the entry's own unit winning", () => {
+test("entrySets stores sets in lb, converting explicit kg entries", () => {
   const e = L.parseSetEntry("3x10 @ 135");
   const lb = L.entrySets("bench", e, "", "lb");
   assert.equal(lb.length, 3);
-  assert.deepEqual(lb[0], { exId: "bench", w: +(135 / L.LB_PER_KG).toFixed(3), reps: 10, rir: null });
-  // The weight box is used when the entry has no @; kg written in the entry beats the shown lb.
-  assert.equal(L.entrySets("bench", L.parseSetEntry("8"), "60", "kg")[0].w, 60);
-  assert.equal(L.entrySets("bench", L.parseSetEntry("8 @ 60kg"), "999", "lb")[0].w, 60);
+  assert.deepEqual(lb[0], { exId: "bench", w: 135, reps: 10, rir: null });
+  // The weight box is used when the entry has no @; kg written in the entry converts to lb.
+  assert.equal(L.entrySets("bench", L.parseSetEntry("8"), "135", "lb")[0].w, 135);
+  assert.equal(L.entrySets("bench", L.parseSetEntry("8 @ 60kg"), "999", "lb")[0].w, +(60 * L.LB_PER_KG).toFixed(2));
   // No weight: 0 (bodyweight work). Hard: 0 in reserve.
-  assert.deepEqual(L.entrySets("push-up", L.parseSetEntry("12H"), "", "kg")[0], { exId: "push-up", w: 0, reps: 12, rir: 0, hard: true });
+  assert.deepEqual(L.entrySets("push-up", L.parseSetEntry("12H"), "", "lb")[0], { exId: "push-up", w: 0, reps: 12, rir: 0, hard: true });
   // A drop set needs a set of the exercise before it.
-  assert.equal(L.entrySets("bench", L.parseSetEntry("d6"), "40", "kg", false)[0].drop, undefined);
-  assert.equal(L.entrySets("bench", L.parseSetEntry("d6"), "40", "kg", true)[0].drop, true);
-  assert.deepEqual(L.entrySets("bench", L.parseSetEntry("2xd6"), "40", "kg", false).map((x) => !!x.drop), [false, true]);
+  assert.equal(L.entrySets("bench", L.parseSetEntry("d6"), "95", "lb", false)[0].drop, undefined);
+  assert.equal(L.entrySets("bench", L.parseSetEntry("d6"), "95", "lb", true)[0].drop, true);
+  assert.deepEqual(L.entrySets("bench", L.parseSetEntry("2xd6"), "95", "lb", false).map((x) => !!x.drop), [false, true]);
 });
 
 test("a day log is a normal session record, one per local day", () => {
@@ -108,9 +108,9 @@ test("ownerExerciseId uses the history import's x-<slug> ids, never sharing one"
 });
 
 test("logAddedMessage says what was added and the day's sets", () => {
-  const [x] = L.entrySets("bench", L.parseSetEntry("10"), "60", "kg");
-  assert.equal(L.logAddedMessage({ name: "Bench press", added: 3, set: x, unit: "kg", total: 6 }), "Bench press: 3 sets added, 60 kg × 10 reps. 6 sets on this day.");
-  assert.equal(L.logAddedMessage({ name: "Push-up", added: 1, set: { reps: 12 }, unit: "kg", total: 1 }), "Push-up: 1 set added, 12 reps. 1 set on this day.");
+  const [x] = L.entrySets("bench", L.parseSetEntry("10"), "135", "lb");
+  assert.equal(L.logAddedMessage({ name: "Bench press", added: 3, set: x, unit: "lb", total: 6 }), "Bench press: 3 sets added, 135 lb × 10 reps. 6 sets on this day.");
+  assert.equal(L.logAddedMessage({ name: "Push-up", added: 1, set: { reps: 12 }, unit: "lb", total: 1 }), "Push-up: 1 set added, 12 reps. 1 set on this day.");
 });
 
 test("logCardOrder keeps cards with no sets after the logged ones, once each", () => {
@@ -127,4 +127,40 @@ test("emptiedBy names the exercise only when its last set is deleted", () => {
   assert.equal(L.emptiedBy(sets, 1), "bb-row");
   assert.equal(L.emptiedBy([set("bench")], 0), "bench");
   assert.equal(L.emptiedBy(sets, 5), null);
+});
+
+test("insertDropSets puts drop sets under their set, after existing drop sets", () => {
+  const s = (exId, w, more = {}) => ({ exId, w, reps: 8, rir: null, ...more });
+  const weights = (sets) => sets.map((x) => `${x.exId}${x.w}${x.drop ? "d" : ""}`);
+  const sets = [s("bench", 135), s("row", 115), s("bench", 145)];
+  const one = L.insertDropSets(sets, 0, [s("bench", 110)]);
+  assert.deepEqual(weights(one), ["bench135", "bench110d", "row115", "bench145"]);
+  assert.deepEqual(weights(L.insertDropSets(one, 0, [s("bench", 85), s("bench", 65)])), ["bench135", "bench110d", "bench85d", "bench65d", "row115", "bench145"]);
+  // Interleaved exercise between parent and an earlier drop set still keeps drops grouped.
+  assert.deepEqual(weights(L.insertDropSets([s("bench", 135), s("row", 115), s("bench", 110, { drop: true })], 0, [s("bench", 85)])), ["bench135", "row115", "bench110d", "bench85d"]);
+  assert.equal(sets.length, 3);
+});
+
+test("removeSetAt promotes an orphaned first drop set to a normal set", () => {
+  const sets = [{ exId: "row", w: 115, reps: 8 }, { exId: "bench", w: 135, reps: 8 }, { exId: "bench", w: 110, reps: 8, drop: true }, { exId: "bench", w: 85, reps: 8, drop: true }];
+  assert.deepEqual(L.removeSetAt(sets, 1).map((x) => !!x.drop), [false, false, true]);
+  assert.deepEqual(L.removeSetAt(sets, 2).map((x) => !!x.drop), [false, false, true]);
+  assert.equal(sets[2].drop, true);
+  assert.equal(L.removeSetAt(sets, 9).length, 4);
+});
+
+test("dropWeight starts about 20% lighter in lb, snapped to sensible plate steps", () => {
+  assert.equal(L.dropWeight(245), "195");
+  assert.equal(L.dropWeight(135), "110");
+  assert.equal(L.dropWeight(20), "15");
+  assert.equal(L.dropWeight(10), "7.5");
+  assert.equal(L.dropWeight(2.5), "");
+  assert.equal(L.dropWeight(0), "");
+});
+
+test("collectSets saves a + Drop set row as a drop set, never as the first set", () => {
+  const row = (reps, more = {}) => ({ w: "95", reps, rir: "", done: true, ...more });
+  const draft = (sets) => ({ entries: [{ exId: "bench", slot: { rir: 2 }, sets }] });
+  assert.deepEqual(L.collectSets(draft([row("8"), row("6", { drop: true })])).map((x) => !!x.drop), [false, true]);
+  assert.deepEqual(L.collectSets(draft([row(""), row("6", { drop: true })])).map((x) => !!x.drop), [false]);
 });

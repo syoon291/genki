@@ -29,27 +29,28 @@ const adding = new Set(); // "day|exId" of cards whose Add is still writing: a s
 let earlierShown = 10; // how many earlier days the log lists
 let lastSaved = null;  // summary card after finishing a session
 let note = null;       // { text, tone } for the Plan tab's status line, shown once
+let openDrop = null;   // { day, i } of the set whose indented drop-set drawer is open
 
 async function load(data = null) {
-  const [plan, next, draft, unit, form, focus, liftlog, sessions, exercises] = data
+  const [plan, next, draft, form, focus, liftlog, sessions, exercises] = data
     ? [
-      data.getMeta(META.plan, null), data.getMeta(META.next, 0), data.getMeta(META.draft, null), data.getMeta(META.unit, "kg"),
+      data.getMeta(META.plan, null), data.getMeta(META.next, 0), data.getMeta(META.draft, null),
       data.getMeta(META.form, null), data.getMeta(META.focus, null), data.getMeta(META.liftlog, null), data.workouts, data.exercises,
     ]
     : await Promise.all([
-      db.getMeta(META.plan, null), db.getMeta(META.next, 0), db.getMeta(META.draft, null), db.getMeta(META.unit, "kg"),
+      db.getMeta(META.plan, null), db.getMeta(META.next, 0), db.getMeta(META.draft, null),
       db.getMeta(META.form, null), db.getMeta(META.focus, null), db.getMeta(META.liftlog, null), db.getAll("workouts"), db.getAll("exercises"),
     ]);
   const names = Object.fromEntries(exercises.map((e) => [e.id, e.name]));
-  S = { plan, next, draft, unit: L.UNITS.includes(unit) ? unit : "kg", form: { ...DEFAULT_FORM, ...(form || {}) }, focus, liftlog, sessions, names };
+  S = { plan, next, draft, unit: "lb", form: { ...DEFAULT_FORM, ...(form || {}) }, focus, liftlog, sessions, names };
   return S;
 }
 
 // ---------- formats ----------
 const u = () => S.unit;
-const disp = (kg) => (S.unit === "lb" ? kg * L.LB_PER_KG : kg);
-const fmtW = (kg, ex) => L.fmtWeight(kg, S.unit, ex);
-const fmtBig = (kg) => { const v = disp(kg); return v >= 1e6 ? (v / 1e6).toFixed(1) + "M" : v >= 1e4 ? Math.round(v / 1e3) + "k" : int(v); };
+const disp = (lb) => lb;
+const fmtW = (lb, ex) => L.fmtWeight(lb, S.unit, ex);
+const fmtBig = (lb) => { const v = disp(lb); return v >= 1e6 ? (v / 1e6).toFixed(1) + "M" : v >= 1e4 ? Math.round(v / 1e3) + "k" : int(v); };
 const date = (d) => new Date(d).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 const dur = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 const exName = (id) => L.exLabel(id, S.names);
@@ -62,7 +63,7 @@ function toggles(act, value, opts, label, extra = "") {
 // ---------- the tab ----------
 
 const SUBS = ["log", "progress", "settings", "train", "plan"];
-const TITLES = { progress: "Progress & records", settings: "Units, export & import", train: "Plans & programs", plan: "Plans & programs" };
+const TITLES = { progress: "Progress & records", settings: "Export & import", train: "Plans & programs", plan: "Plans & programs" };
 
 export async function workoutsView() {
   await load();
@@ -93,7 +94,7 @@ export function showLog() { sub = "log"; }
 // Show another day. Empty cards (no sets) belong to the day they were on screen
 // for, so leaving it drops them.
 function goDay(key) {
-  if (key !== day) delete pending[day];
+  if (key !== day) { delete pending[day]; openDrop = null; }
   day = key;
 }
 
@@ -106,12 +107,16 @@ function dayTitle(key) {
 }
 
 const logRec = () => S.sessions.find((s) => s.id === L.logId(day)) || null;
-const shownW = (kg) => L.fmtLoad(kg, S.unit);
-// One set for a list: "60 kg × 8", "BW × 10", "12 reps" (no weight).
-function setText(x) {
-  if (x.bw) return `BW${x.w ? ` + ${shownW(x.w)} ${u()}` : ""} × ${L.formatReps({ ...x, drop: false })}${x.drop ? " (drop)" : ""}`;
+const shownW = (lb) => L.fmtLoad(lb, S.unit);
+// Load + reps without the drop suffix (rows render a Drop pill badge).
+function setLoadText(x) {
   const reps = L.formatReps({ ...x, drop: false });
-  return `${x.w > 0 ? `${shownW(x.w)} ${u()} × ${reps}` : `${reps} reps`}${x.drop ? " (drop)" : ""}`;
+  if (x.bw) return `BW${x.w ? ` + ${shownW(x.w)} ${u()}` : ""} × ${reps}`;
+  return x.w > 0 ? `${shownW(x.w)} ${u()} × ${reps}` : `${reps} reps`;
+}
+// One set for a label/summary: "135 lb × 8", "BW × 10", "12 reps" (no weight).
+function setText(x) {
+  return `${setLoadText(x)}${x.drop ? " (drop)" : ""}`;
 }
 
 function viewLog() {
@@ -154,7 +159,7 @@ function viewLog() {
     ${earlier.length > earlierShown ? `<button type="button" class="link-btn" data-act="lift-more-days">Show more days</button>` : ""}` : ""}
     <ul class="entries lift-more">
       ${moreRow("progress", "Progress & records", "Strength trend, PRs, weekly volume, history")}
-      ${moreRow("settings", "Units, export & import", `Weights in ${u()} · CSV, Liftlog, workout history`)}
+      ${moreRow("settings", "Export & import", `Weights in ${u()} · CSV, Liftlog, workout history`)}
       ${moreRow("plans", "Plans & programs", S.plan ? `Your plan: ${S.plan.split}` : "Plan generator, Train, volume check")}
     </ul>
   </div>`;
@@ -167,21 +172,51 @@ function moreRow(val, label, hint) {
   </button></li>`;
 }
 
-// One exercise of the day log: its sets (tap one to change or delete it), the
-// entry row (weight, reps or "3x10 @ 135") and "Add set" (same as the last one).
+// One exercise of the day log: its sets (tap one to change or delete it),
+// indented drop sets + dropdown drawer beneath each set group, the entry row
+// (weight, reps or "3x10 @ 135") and "Add set" (same as the last working set).
 function logCard(exId, daySets) {
   const name = exName(exId);
   const mine = daySets.map((x, i) => ({ x, i })).filter((r) => r.x.exId === exId);
   const before = L.history(S.sessions.filter((s) => L.sessionDay(s) < day), exId);
   const last = before[before.length - 1];
-  const lastSet = mine.length ? mine[mine.length - 1].x : last ? last.sets[last.sets.length - 1] : null;
+  const lastWork = [...mine].reverse().find((r) => !r.x.drop)?.x || (mine.length ? mine[mine.length - 1].x : null);
+  const lastSet = lastWork || (last ? last.sets[last.sets.length - 1] : null);
   const wVal = lastSet && lastSet.w > 0 && !lastSet.bw ? shownW(lastSet.w) : "";
   const fid = `lift-f-${esc(exId)}`;
+  let workNum = 0;
+  const rows = mine.map((r, k) => {
+    const isDrop = !!r.x.drop;
+    if (!isDrop) workNum++;
+    const canDrop = !mine[k + 1]?.x.drop;
+    const isOpen = canDrop && openDrop && openDrop.day === day && openDrop.i === r.i;
+    const lead = isDrop
+      ? `<span class="lift-drop-elbow" aria-hidden="true">↳</span>`
+      : `<span class="n">${workNum}</span>`;
+    const tag = isDrop ? `<span class="lift-tag drop">Drop</span>` : "";
+    const dropBtn = canDrop
+      ? `<button type="button" class="lift-drop-trig${isOpen ? " open" : ""}" data-act="lift-drop-toggle" data-i="${r.i}" aria-expanded="${isOpen}" aria-label="${isOpen ? "Close drop set drawer" : `Add drop set after set ${workNum}`}"><span>Drop</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>`
+      : "";
+    const drawer = isOpen ? `<li class="lift-drop-drawer">
+      <form class="lift-drop-form" data-lift-form="${esc(exId)}" data-lift-drop="${r.i}" novalidate>
+        <span class="lift-drop-elbow" aria-hidden="true">↳</span>
+        <label class="lift-in"><span>Drop ${u()}</span><input name="w" inputmode="decimal" autocomplete="off" value="${esc(L.dropWeight(r.x.w, S.unit))}" placeholder="—" aria-label="${esc(name)} drop set weight (${u()})"></label>
+        <label class="lift-in reps"><span>Reps</span><input name="reps" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="6" aria-label="${esc(name)} drop set reps"></label>
+        <button type="submit" class="btn lift-add">Add</button>
+      </form>
+    </li>` : "";
+    return `<li class="lift-set-item${isDrop ? " is-drop" : ""}">
+      <div class="lift-set-row">
+        <button type="button" class="lift-log-set" data-act="lift-set-edit" data-i="${r.i}" aria-label="${isDrop ? "Drop set" : `Set ${workNum}`}: ${esc(setText(r.x))}. Change or delete">
+          ${lead}<span class="lift-set-main">${esc(setLoadText(r.x))}</span>${tag}
+        </button>
+        ${dropBtn}
+      </div>
+    </li>${drawer}`;
+  }).join("");
   return `<section class="card lift-ex lift-log-ex" data-ex="${esc(exId)}">
     <div class="lift-ex-head"><div><h3 class="lift-ex-name">${esc(name)}</h3>${last ? `<span class="hint">Last (${esc(date(last.date))}): ${last.sets.map((x) => esc(L.fmtSet(x, u(), L.BY_ID[exId]))).join(", ")}</span>` : ""}</div></div>
-    ${mine.length ? `<ol class="lift-log-sets">${mine.map((r, n) => `<li><button type="button" class="lift-log-set" data-act="lift-set-edit" data-i="${r.i}" aria-label="Set ${n + 1}: ${esc(setText(r.x))}. Change or delete">
-      <span class="n">${n + 1}</span><span>${esc(setText(r.x))}</span>
-    </button></li>`).join("")}</ol>` : ""}
+    ${mine.length ? `<ol class="lift-log-sets">${rows}</ol>` : ""}
     <form class="lift-entry" data-lift-form="${esc(exId)}" novalidate>
       <label class="lift-in"><span>${u()}</span><input name="w" inputmode="decimal" autocomplete="off" value="${esc(wVal)}" placeholder="—" aria-label="${esc(name)} weight (${u()})"></label>
       <label class="lift-in reps"><span>Reps</span><input name="reps" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="${lastSet ? esc(L.formatReps({ ...lastSet, drop: false })) : "10"} or 3x10" aria-label="${esc(name)} reps" aria-describedby="${fid}"></label>
@@ -189,7 +224,7 @@ function logCard(exId, daySets) {
     </form>
     <p class="hint lift-notation" id="${fid}">One set (8, 7.4H) or several: 3x10, 3x10 @ 135.</p>
     <div class="lift-row">
-      ${mine.length ? `<button type="button" class="link-btn" data-act="lift-same" data-ex="${esc(exId)}">+ Add set (${esc(setText(mine[mine.length - 1].x))})</button>` : "<span></span>"}
+      ${lastWork ? `<button type="button" class="link-btn" data-act="lift-same" data-ex="${esc(exId)}">+ Add set (${esc(setText(lastWork))})</button>` : "<span></span>"}
       <button type="button" class="link-btn muted" data-act="lift-remove-ex" data-ex="${esc(exId)}">Remove</button>
     </div>
   </section>`;
@@ -246,7 +281,9 @@ async function importLiftlog(d) {
 // importing the same file twice adds nothing) and the exercises they use.
 // Shows weights in the file's unit when the app is still on kg.
 async function importHistory(d) {
-  const fresh = L.newSessions(S.sessions, d.sessions);
+  const fresh = L.newSessions(S.sessions, d.sessions).map((s) => (
+    d.unit === "kg" ? { ...s, sets: s.sets.map((x) => ({ ...x, w: x.w > 0 ? +(x.w * L.LB_PER_KG).toFixed(2) : 0 })) } : s
+  ));
   const used = new Set(fresh.flatMap((s) => s.sets.map((x) => x.exId)));
   const exercises = d.exercises.filter((e) => used.has(e.id) && S.names[e.id] !== e.name);
   // An owner exercise already here under another name takes the file's name (so
@@ -258,7 +295,6 @@ async function importHistory(d) {
   const had = d.sessions.length - fresh.length;
   let text = `Added ${plural(fresh.length, "session")} (${plural(sets, "set")})${had ? `; ${plural(had, "session")} ${had === 1 ? "was" : "were"} already here` : ""}.`;
   if (renamed) text += ` ${renamed}`;
-  if (fresh.length && d.unit === "lb" && S.unit !== "lb") { await db.setMeta(META.unit, "lb"); text += " Weights now show in pounds, as in your log (change it under Weight unit)."; }
   return text;
 }
 
@@ -311,17 +347,20 @@ function entryCard(e, ei) {
     </div>
     <div class="lift-sets">
       <div class="lift-set head" aria-hidden="true"><span>Set</span><span>${ex.inc ? u() : `+${u()}`}</span><span>Reps</span><span>RIR</span><span></span></div>
-      ${e.sets.map((x, si) => `<div class="lift-set${x.done ? " done" : ""}" data-set="${si}">
-        <span class="n">${si + 1}</span>
-        <input inputmode="decimal" aria-label="Set ${si + 1} weight (${u()})" data-f="w" value="${esc(x.w)}" placeholder="${sug.w != null ? fmtW(sug.w, ex) : "0"}">
-        <input inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Set ${si + 1} reps" aria-describedby="lift-notation-${ei}" data-f="reps" value="${esc(x.reps)}" placeholder="${esc(sug.reps)}"${repsBad(x.reps) ? ' aria-invalid="true"' : ""}>
-        <input inputmode="numeric" aria-label="Set ${si + 1} reps in reserve" data-f="rir" value="${esc(x.rir)}" placeholder="${slot.rir}">
-        <button type="button" class="lift-check" data-act="lift-done" aria-label="Set ${si + 1} done" aria-pressed="${!!x.done}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
-      </div>`).join("")}
+      ${(() => { let wn = 0; return e.sets.map((x, si) => { const drop = !!x.drop; if (!drop) wn++; return `<div class="lift-set${x.done ? " done" : ""}${drop ? " is-drop" : ""}" data-set="${si}">
+        ${drop ? `<span class="lift-drop-elbow" aria-hidden="true">↳</span>` : `<span class="n">${wn}</span>`}
+        <input inputmode="decimal" aria-label="${drop ? "Drop set" : `Set ${wn}`} weight (${u()})" data-f="w" value="${esc(x.w)}" placeholder="${sug.w != null ? (drop ? L.dropWeight(sug.w, S.unit) : fmtW(sug.w, ex)) : "0"}">
+        <input inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="${drop ? "Drop set" : `Set ${wn}`} reps" aria-describedby="lift-notation-${ei}" data-f="reps" value="${esc(x.reps)}" placeholder="${esc(sug.reps)}"${repsBad(x.reps) ? ' aria-invalid="true"' : ""}>
+        <input inputmode="numeric" aria-label="${drop ? "Drop set" : `Set ${wn}`} reps in reserve" data-f="rir" value="${esc(x.rir)}" placeholder="${slot.rir}">
+        <button type="button" class="lift-check" data-act="lift-done" aria-label="${drop ? "Drop set" : `Set ${wn}`} done" aria-pressed="${!!x.done}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+      </div>`; }).join(""); })()}
     </div>
     <p class="hint lift-notation" id="lift-notation-${ei}">Reps: 7.4 is 7 and 0.4 of the next · H hard (7.4H) · +1 extra · R or L one side (10R:7L each side) · d before a drop set (d6).</p>
     <div class="lift-row">
-      <button type="button" class="link-btn" data-act="lift-add-set">+ Add set</button>
+      <span class="lift-row-left">
+        <button type="button" class="link-btn" data-act="lift-add-set">+ Add set</button>
+        <button type="button" class="link-btn" data-act="lift-add-drop">+ Drop set</button>
+      </span>
       ${e.sets.length > 1 ? `<button type="button" class="link-btn muted" data-act="lift-remove-set">Remove last set</button>` : ""}
     </div>
   </div>`;
@@ -537,16 +576,15 @@ function viewPlan() {
       <p class="small lift-note">${!under.length && !over.length ? "Every muscle lands in the 10-20 range." : `${under.length ? `Under 10 sets: <strong>${under.join(", ")}</strong>. Fine for maintenance; add a set or two where you want growth. ` : ""}${over.length ? `Over 20 sets: <strong>${over.join(", ")}</strong>. Watch recovery.` : ""}`}</p>
     </div>
 
-    <p class="hint">Weight unit, CSV export and imports: Workout log › Units, export &amp; import.</p>`;
+    <p class="hint">CSV export and imports: Workout log › Export &amp; import.</p>`;
 }
 
-// ---------- Units, export & import ----------
+// ---------- Export & import ----------
 
 function viewSettings() {
   const n = S.sessions.length;
   return `<div class="card form">
-      <div class="field"><span>Weight unit</span>${toggles("lift-unit", S.unit, [["kg", "Kilograms"], ["lb", "Pounds"]], "Weight unit")}</div>
-      <p class="hint">Stored in kg, shown in your unit. Switching never changes your data.</p>
+      <p class="hint">Workout weights are stored and shown in pounds (lb).</p>
       <div class="foot-actions tight">
         <button type="button" class="btn ghost" data-act="lift-csv" ${n ? "" : "disabled"}>Export CSV</button>
         <button type="button" class="btn ghost" data-act="lift-liftlog-file">Import Liftlog file</button>
@@ -682,28 +720,31 @@ function focusEntry(exId) {
 // Adds sets to `exId` on the shown day and says so. One add per card at a time:
 // a double tap on Add (or Enter pressed twice) while the first is still saving
 // is dropped, the same guard the sheets' Add buttons use (singleFlight).
-function addSets(exId, make) {
+function addSets(exId, make, opts = {}) {
   const key = day;
-  return singleFlight(adding, `${key}|${exId}`, () => writeSets(key, exId, make)) || Promise.resolve();
+  return singleFlight(adding, `${key}|${exId}`, () => writeSets(key, exId, make, opts)) || Promise.resolve();
 }
 
-async function writeSets(key, exId, make) {
+async function writeSets(key, exId, make, { insertAfter = null } = {}) {
   const res = await queue(async () => {
     const rec = await db.get("workouts", L.logId(key));
     const sets = rec ? [...rec.sets] : [];
     const added = make(sets);
     if (!added.length) return null;
-    sets.push(...added);
-    await saveDay(key, sets, rec);
+    const next = insertAfter != null && sets[insertAfter]?.exId === exId
+      ? L.insertDropSets(sets, insertAfter, added)
+      : [...sets, ...added];
+    await saveDay(key, next, rec);
     return added;
   });
   if (!res) return;
+  if (insertAfter != null) openDrop = null;
   await rerender();
   focusEntry(exId);
   announce(L.logAddedMessage({ name: exName(exId), added: res.length, set: res[0], unit: S.unit, total: await daySetCount(key) }));
 }
 
-// The entry row's Add (or Enter): one set, or several from "3x10 @ 135".
+// The entry row's Add (or Enter): one set, or several from "3x10 @ 135", or an indented drop set.
 export async function handleLiftSubmit(form) {
   if (!S) await load();
   const exId = form.dataset.liftForm;
@@ -711,7 +752,9 @@ export async function handleLiftSubmit(form) {
   const reps = form.elements.reps, w = form.elements.w;
   const entry = L.parseSetEntry(reps.value);
   if (!entry) { reps.setAttribute("aria-invalid", "true"); reps.focus(); return; }
-  await addSets(exId, (sets) => L.entrySets(exId, entry, w.value, S.unit, sets.some((x) => x.exId === exId)));
+  const isDrop = form.dataset.liftDrop != null;
+  const afterIdx = isDrop ? +form.dataset.liftDrop : null;
+  await addSets(exId, (sets) => L.entrySets(exId, entry, w.value, S.unit, isDrop || sets.some((x) => x.exId === exId)), { insertAfter: afterIdx });
 }
 
 // The add-exercise sheet: most used first, a search, and "Add '<name>'" for a new one.
@@ -787,7 +830,8 @@ function openSetEdit(i) {
       const emptied = await queue(async () => {
         const rec = await db.get("workouts", L.logId(key));
         if (!rec || rec.sets[i]?.exId !== x.exId) return null;
-        await saveDay(key, rec.sets.filter((_, j) => j !== i), rec);
+        await saveDay(key, L.removeSetAt(rec.sets, i), rec);
+        openDrop = null;
         // Its last set: the card stays on screen, empty, like a just-added exercise.
         const gone = L.emptiedBy(rec.sets, i);
         if (gone) (pending[key] ||= []).includes(gone) || pending[key].push(gone);
@@ -836,11 +880,27 @@ export async function handleLiftClick(act, el) {
     case "lift-more-days": earlierShown += 20; rerender(); break;
     case "lift-pick": openPicker(); break;
     case "lift-set-edit": openSetEdit(+el.dataset.i); break;
+    case "lift-drop-toggle": {
+      const idx = +el.dataset.i;
+      const closing = openDrop && openDrop.day === day && openDrop.i === idx;
+      openDrop = closing ? null : { day, i: idx };
+      await rerender();
+      if (!closing) {
+        const form = document.querySelector(`[data-lift-drop="${idx}"]`);
+        const target = form?.elements.w?.value ? form.elements.reps : form?.elements.w;
+        target?.focus();
+      }
+      break;
+    }
     case "lift-same": {
       const exId = el.dataset.ex;
       await addSets(exId, (sets) => {
-        const last = sets.filter((x) => x.exId === exId).pop();
-        return last ? [{ ...last }] : [];
+        const mine = sets.filter((x) => x.exId === exId);
+        const last = [...mine].reverse().find((x) => !x.drop) || mine[mine.length - 1];
+        if (!last) return [];
+        const copy = { ...last };
+        delete copy.drop;
+        return [copy];
       });
       break;
     }
@@ -901,7 +961,14 @@ export async function handleLiftClick(act, el) {
       announce(L.setMessage({ name: exName(e.exId), n: si + 1, of: e.sets.length, done: x.done, w: x.w, reps: x.reps, unit: S.unit, rest: x.done ? e.slot.rest : 0 }));
       break;
     }
-    case "lift-add-set": { const prev = e.sets[e.sets.length - 1]; e.sets.push({ w: prev ? prev.w : "", reps: "", rir: "", done: false }); await saveDraft(); rerender(); break; }
+    case "lift-add-set": { const prev = [...e.sets].reverse().find((x) => !x.drop) || e.sets[e.sets.length - 1]; e.sets.push({ w: prev ? prev.w : "", reps: "", rir: "", done: false }); await saveDraft(); rerender(); break; }
+    case "lift-add-drop": {
+      const prev = e.sets[e.sets.length - 1];
+      const base = prev ? parseFloat(prev.w) : 0;
+      const dw = Number.isFinite(base) && base > 0 ? L.dropWeight(base, S.unit) : "";
+      e.sets.push({ w: dw, reps: "", rir: "", done: false, drop: true });
+      await saveDraft(); rerender(); break;
+    }
     case "lift-remove-set": {
       const gone = e.sets.pop(), n = e.sets.length + 1, ei = +entryEl.dataset.entry, started = S.draft.started;
       await saveDraft();
@@ -958,7 +1025,8 @@ export async function handleLiftInput(ev) {
     const e = S.draft.entries[+t.dataset.swap];
     e.exId = t.value;
     const w = L.prefill(e.exId, e.slot, S.sessions, S.unit);
-    for (const x of e.sets) if (!x.done) x.w = w;
+    const dw = w ? L.dropWeight(parseFloat(w), S.unit) : "";
+    for (const x of e.sets) if (!x.done) x.w = x.drop ? dw : w;
     await saveDraft();
     rerender();
   } else if (t.hasAttribute("data-focus")) {

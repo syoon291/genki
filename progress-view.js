@@ -51,17 +51,19 @@ function bar(value, target, cls = "") {
 async function load() {
   const start = shownWeek();
   const days = weekDays(start);
-  const [profile, lists, weighIns, scans, unit] = await Promise.all([
+  const [profile, lists, weighIns, scans, unit, rawWeightUnit] = await Promise.all([
     db.getMeta("profile", null),
     Promise.all(days.map((d) => db.getByIndex("entries", "date", d))),
     db.getAll("weighIns"),
     db.getAll("bodyScans"),
     scanUnit(),
+    db.getMeta("weightViewUnit", "lb"),
   ]);
   const entries = lists.flat();
   const t = profile && !profileProblems(profile).length ? targets(profile) : null;
   const wk = weekTotals(entries, start);
-  return { start, days, profile, t, entries, wk, avg: weekAverages(wk), weighIns, scans, scanUnit: unit };
+  const weightUnit = rawWeightUnit === "kg" ? "kg" : "lb";
+  return { start, days, profile, t, entries, wk, avg: weekAverages(wk), weighIns, scans, scanUnit: unit, weightUnit };
 }
 
 // ---------- the tab ----------
@@ -172,8 +174,11 @@ function dayList(d) {
 
 const kg1 = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const lb = (kg) => `${dec1(kgToLb(kg))} lb`;
+const toW = (kg, u) => (u === "lb" ? kgToLb(kg) : kg);
+const otherW = (kg, u) => (u === "lb" ? `${dec1(kg)} kg` : lb(kg));
 
 function weightSummary(d) {
+  const u = d.weightUnit || "lb";
   if (!d.weighIns.length) {
     return `<div class="card empty">
       <p><strong>No weigh-ins yet.</strong></p>
@@ -183,35 +188,43 @@ function weightSummary(d) {
   }
   const goal = d.profile?.goalKg ?? null;
   const s = summary(d.weighIns, goal);
-  const change = s.avg - s.start;
-  const toward = goal !== null && goal !== s.start ? Math.sign(change) === Math.sign(goal - s.start) : change < 0;
+  const changeKg = s.avg - s.start;
+  const change = toW(changeKg, u);
+  const toward = goal !== null && goal !== s.start ? Math.sign(changeKg) === Math.sign(goal - s.start) : changeKg < 0;
   return `<div class="card">
     <div class="trio">
-      <div><span class="stat-label">Start</span><span class="trio-big">${dec1(s.start)}</span><span class="hint">kg</span></div>
-      <div><span class="stat-label">Current</span><span class="trio-big">${dec1(s.avg)}</span><span class="hint">kg</span></div>
-      <div><span class="stat-label">Change</span><span class="trio-big${Math.abs(change) >= 0.05 && toward ? " good-text" : ""}">${signed(change)}</span><span class="hint">kg</span></div>
+      <div><span class="stat-label">Start</span><span class="trio-big">${dec1(toW(s.start, u))}</span><span class="hint">${u}</span></div>
+      <div><span class="stat-label">Current</span><span class="trio-big">${dec1(toW(s.avg, u))}</span><span class="hint">${u}</span></div>
+      <div><span class="stat-label">Change</span><span class="trio-big${Math.abs(changeKg) >= 0.05 && toward ? " good-text" : ""}">${signed(change)}</span><span class="hint">${u}</span></div>
     </div>
-    <p class="hint">Start is your first week's average, current the last 7 days' (${esc(lb(s.avg))})${goal !== null ? `; goal ${dec1(goal)} kg` : ""}.</p>
+    <p class="hint">Start is your first week's average, current the last 7 days' (${esc(otherW(s.avg, u))})${goal !== null ? `; goal ${dec1(toW(goal, u))} ${u}` : ""}.</p>
   </div>`;
 }
 
 function weight(d) {
+  const u = d.weightUnit || "lb";
   const sorted = sortWeighIns(d.weighIns);
   const inWeek = new Map(sorted.filter((w) => d.days.includes(w.date)).map((w) => [w.date, w.kg]));
   const mean = (list) => (list.length ? list.reduce((s, v) => s + v, 0) / list.length : null);
   const thisAvg = mean([...inWeek.values()]);
   const prevDays = weekDays(shiftDay(d.start, -7));
   const prevAvg = mean(sorted.filter((w) => prevDays.includes(w.date)).map((w) => w.kg));
-  const rows = d.days.map((day) => `<li class="day-row"><span class="entry-name">${esc(weekday(day, "long"))}<span class="hint">${esc(fmtDay(day))}</span></span><span class="entry-num">${inWeek.has(day) ? `${kg1.format(inWeek.get(day))} kg` : `<span class="hint">No weigh-in</span>`}</span></li>`).join("");
+  const rows = d.days.map((day) => `<li class="day-row"><span class="entry-name">${esc(weekday(day, "long"))}<span class="hint">${esc(fmtDay(day))}</span></span><span class="entry-num">${inWeek.has(day) ? `${kg1.format(toW(inWeek.get(day), u))} ${u}<span class="hint">${esc(otherW(inWeek.get(day), u))}</span>` : `<span class="hint">No weigh-in</span>`}</span></li>`).join("");
   const weekCard = `<div class="card prog">
     <div class="sum-row">
-      <div><span class="stat-label">This week's average</span>${thisAvg === null ? `<span class="muted small"> no weigh-ins</span>` : `<span class="sum-big">${kg1.format(thisAvg)}</span><span class="muted"> kg</span>`}</div>
-      <div class="right">${thisAvg !== null && prevAvg !== null ? `<span class="sum-left">${signed(round1(thisAvg - prevAvg))} kg</span><span class="hint"> vs prior week</span>` : ""}</div>
+      <div><span class="stat-label">This week's average</span>${thisAvg === null ? `<span class="muted small"> no weigh-ins</span>` : `<span class="sum-big">${kg1.format(toW(thisAvg, u))}</span><span class="muted"> ${u}</span><span class="hint"> · ${esc(otherW(thisAvg, u))}</span>`}</div>
+      <div class="right">${thisAvg !== null && prevAvg !== null ? `<span class="sum-left">${signed(round1(toW(thisAvg - prevAvg, u)))} ${u}</span><span class="hint"> vs prior week</span>` : ""}</div>
     </div>
     <ul class="entries days-list">${rows}</ul>
     <button type="button" class="btn ghost" data-act="w-log">Log weight</button>
   </div>`;
-  return `<h3>Overall</h3>${weightSummary(d)}<h3>The week</h3>${weekCard}<h3>Body scans</h3>${scansCard(d.scans, d.weighIns, d.scanUnit)}`;
+  return `<div class="weight-head-row">
+    <h3>Overall</h3>
+    <div class="unit-seg" role="group" aria-label="Weight display unit">
+      <button type="button" data-act="w-unit" data-unit="lb" aria-pressed="${u === "lb"}">lb</button>
+      <button type="button" data-act="w-unit" data-unit="kg" aria-pressed="${u === "kg"}">kg</button>
+    </div>
+  </div>${weightSummary(d)}<h3>The week</h3>${weekCard}<h3>Body scans</h3>${scansCard(d.scans, d.weighIns, d.scanUnit)}`;
 }
 
 // ---------- macros ----------

@@ -569,10 +569,35 @@ fieldset.plain legend { padding: 0; margin-bottom: 6px; }
 .lift-draft .sum-row { align-items: center; }
 h3.lift-ex-name { margin: 0; font-size: 17px; color: var(--ink); text-transform: none; letter-spacing: 0; font-weight: 700; }
 .lift-log-sets { list-style: none; margin: 10px 0 0; padding: 0; border-top: 1px solid var(--line); }
-.lift-log-sets li { border-bottom: 1px solid var(--line); }
-.lift-log-set { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 12px; padding: 6px 2px; border: 0; background: none; color: var(--ink); text-align: left; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.lift-log-sets > li { border-bottom: 1px solid var(--line); }
+.lift-set-item.is-drop { padding-left: 22px; position: relative; }
+.lift-set-item.is-drop::before { content: ""; position: absolute; left: 11px; top: 0; bottom: 0; width: 2px; background: var(--line); }
+.lift-set-row { display: flex; align-items: center; gap: 8px; }
+.lift-log-set { flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 6px 2px; border: 0; background: none; color: var(--ink); text-align: left; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .lift-log-set:active { background: var(--surface-2); }
-.lift-log-set .n { min-width: 22px; text-align: center; color: var(--muted); font-weight: 650; }
+.lift-log-set .n { min-width: 22px; text-align: center; color: var(--muted); font-weight: 650; flex: none; }
+.lift-set-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.lift-drop-elbow { flex: none; min-width: 18px; text-align: center; color: var(--muted); font-weight: 700; font-size: 15px; }
+.lift-tag { flex: none; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 99px; letter-spacing: .01em; white-space: nowrap; }
+.lift-tag.drop { background: var(--accent-soft); color: var(--accent-deep); }
+.lift-drop-trig { flex: none; display: inline-flex; align-items: center; gap: 2px; min-height: 36px; padding: 4px 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); font-size: 12px; font-weight: 650; }
+.lift-drop-trig svg { width: 14px; height: 14px; stroke-width: 2.2; transition: transform .16s ease; }
+.lift-drop-trig.open { background: var(--accent-soft); color: var(--accent-deep); border-color: transparent; }
+.lift-drop-trig.open svg { transform: rotate(180deg); }
+.lift-drop-drawer { padding: 8px 0 10px 22px; position: relative; }
+.lift-drop-drawer::before { content: ""; position: absolute; left: 11px; top: 0; bottom: 0; width: 2px; background: var(--accent); }
+.lift-drop-form { display: grid; grid-template-columns: auto 1fr 1.2fr auto; gap: 6px; align-items: end; }
+.lift-drop-form .lift-drop-elbow { align-self: center; padding-top: 14px; }
+.lift-set.is-drop { padding-left: 16px; position: relative; }
+.lift-set.is-drop::before { content: ""; position: absolute; left: 7px; top: 0; bottom: 0; width: 2px; background: var(--line); }
+.lift-row-left { display: inline-flex; align-items: center; gap: 14px; }
+
+/* Weight card header with lb / kg view toggle */
+.weight-head-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 22px 2px 8px; }
+.weight-head-row h3 { margin: 0; }
+.unit-seg { display: inline-grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 2px; background: var(--surface-2); border-radius: 9px; }
+.unit-seg button { min-height: 30px; min-width: 40px; padding: 2px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 700; }
+.unit-seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
 .lift-entry { display: grid; grid-template-columns: 1fr 1.6fr auto; gap: 8px; align-items: end; margin-top: 12px; }
 .lift-in { display: grid; gap: 3px; min-width: 0; }
 .lift-in > span { font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding-left: 2px; }

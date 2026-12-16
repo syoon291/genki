@@ -50,12 +50,12 @@ test("e1rm uses Epley with reps in reserve counted as reps, capped at 15", () =>
 test("suggest: double progression adds load after the top of the range on every set", () => {
   const first = L.suggest("bench", slot, []);
   assert.equal(first.w, null);
-  const top = [sess("a", 0, [set("bench", 60, 10), set("bench", 60, 10), set("bench", 60, 10)])];
-  assert.deepEqual([L.suggest("bench", slot, top).w, L.suggest("bench", slot, top).reps], [62.5, 6]);
-  const mid = [sess("a", 0, [set("bench", 60, 8), set("bench", 60, 7), set("bench", 60, 7)])];
-  assert.deepEqual([L.suggest("bench", slot, mid).w, L.suggest("bench", slot, mid).reps], [60, 9]);
-  const miss = [sess("a", 0, [set("bench", 60, 4), set("bench", 60, 4), set("bench", 60, 6)])];
-  assert.equal(L.suggest("bench", slot, miss).w, 55); // 54 rounded to the 2.5 kg step
+  const top = [sess("a", 0, [set("bench", 135, 10), set("bench", 135, 10), set("bench", 135, 10)])];
+  assert.deepEqual([L.suggest("bench", slot, top).w, L.suggest("bench", slot, top).reps], [140, 6]);
+  const mid = [sess("a", 0, [set("bench", 135, 8), set("bench", 135, 7), set("bench", 135, 7)])];
+  assert.deepEqual([L.suggest("bench", slot, mid).w, L.suggest("bench", slot, mid).reps], [135, 9]);
+  const miss = [sess("a", 0, [set("bench", 135, 4), set("bench", 135, 4), set("bench", 135, 6)])];
+  assert.equal(L.suggest("bench", slot, miss).w, 120); // 121.5 rounded to the 5 lb step
   // Bodyweight: add a rep instead.
   const bw = [sess("a", 0, [set("push-up", 0, 10), set("push-up", 0, 10), set("push-up", 0, 10)])];
   assert.deepEqual([L.suggest("push-up", slot, bw).w, L.suggest("push-up", slot, bw).reps], [0, 11]);
@@ -102,28 +102,28 @@ test("slopePerWeek needs 3 points and finds a steady climb", () => {
   assert.ok(Math.abs(fit.r2 - 1) < 1e-9);
 });
 
-test("fmtWeight rounds to plate steps in kg and lb", () => {
-  assert.equal(L.fmtWeight(61.3, "kg"), "61.5");
-  assert.equal(L.fmtWeight(60, "lb", L.BY_ID.bench), "130"); // 132.3 lb to the 5 lb step
-  assert.equal(L.fmtWeight(10, "lb", L.BY_ID.lateral), "22.5"); // small-jump exercise: 2.5 lb step
+test("fmtWeight rounds stored lb to plate steps in lb and kg", () => {
+  assert.equal(L.fmtWeight(132.3, "lb", L.BY_ID.bench), "130"); // 5 lb step
+  assert.equal(L.fmtWeight(22.1, "lb", L.BY_ID.lateral), "22.5"); // small-jump exercise: 2.5 lb step
+  assert.equal(L.fmtWeight(135, "kg"), "61"); // 61.23 kg to the 0.5 kg step
   assert.equal(L.fmtWeight(null), "");
 });
 
-test("newDraft pre-fills the suggested weight; collectSets keeps rows with reps, in kg", () => {
+test("newDraft pre-fills the suggested weight; collectSets keeps rows with reps, in lb", () => {
   const plan = { schedule: [{ name: "A", slots: [{ exId: "bench", main: true, ...slot }, { exId: "push-up", ...slot }] }] };
-  const past = [sess("a", 0, [set("bench", 60, 10), set("bench", 60, 10), set("bench", 60, 10)])];
-  const d = L.newDraft(plan, 0, past, "kg", T0);
+  const past = [sess("a", 0, [set("bench", 135, 10), set("bench", 135, 10), set("bench", 135, 10)])];
+  const d = L.newDraft(plan, 0, past, "lb", T0);
   assert.equal(d.entries[0].sets.length, 3);
-  assert.equal(d.entries[0].sets[0].w, "62.5");
+  assert.equal(d.entries[0].sets[0].w, "140");
   assert.equal(d.entries[1].sets[0].w, "");
   d.entries[0].sets[0].reps = "8";
   d.entries[0].sets[1].reps = "7"; d.entries[0].sets[1].rir = "1";
   d.entries[1].sets[0].reps = "12";
-  assert.deepEqual(L.collectSets(d, "kg"), [set("bench", 62.5, 8, 2), set("bench", 62.5, 7, 1), set("push-up", 0, 12, 2)]);
-  // Typed in lb, stored in kg.
-  const lb = L.newDraft(plan, 0, [], "lb", T0);
-  lb.entries[0].sets[0] = { w: "135", reps: "5", rir: "", done: true };
-  assert.equal(L.collectSets(lb, "lb")[0].w, +(135 / L.LB_PER_KG).toFixed(3));
+  assert.deepEqual(L.collectSets(d, "lb"), [set("bench", 140, 8, 2), set("bench", 140, 7, 1), set("push-up", 0, 12, 2)]);
+  // Typed in kg, converted to lb.
+  const kg = L.newDraft(plan, 0, [], "kg", T0);
+  kg.entries[0].sets[0] = { w: "60", reps: "5", rir: "", done: true };
+  assert.equal(L.collectSets(kg, "kg")[0].w, +(60 * L.LB_PER_KG).toFixed(2));
 });
 
 test("fromLiftlog reads Liftlog's stored state and drops bad rows", () => {
@@ -158,10 +158,10 @@ test("newSessions skips sessions already brought over", () => {
 });
 
 test("toCSV writes one row per set in the chosen unit", () => {
-  const csv = L.toCSV([sess("a", 0, [set("bench", 100, 5, 2), set("bench", 100, 5, 1)], { day: "Upper, A" })], "kg").trim().split("\n");
+  const csv = L.toCSV([sess("a", 0, [set("bench", 225, 5, 2), set("bench", 225, 5, 1)], { day: "Upper, A" })], "lb").trim().split("\n");
   assert.equal(csv.length, 3);
-  assert.equal(csv[1], `2026-01-05,"Upper, A",Bench press,hpush,1,100,5,2,${+(L.e1rm(100, 5, 2)).toFixed(1)},chest,5`);
-  assert.match(csv[2], /,2,100,5,1,/);
+  assert.equal(csv[1], `2026-01-05,"Upper, A",Bench press,hpush,1,225,5,2,${+(L.e1rm(225, 5, 2)).toFixed(1)},chest,5`);
+  assert.match(csv[2], /,2,225,5,1,/);
 });
 
 test("fromLiftlog rebuilds the plan so no markup or junk number reaches the page", () => {
