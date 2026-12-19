@@ -827,9 +827,11 @@ function openSetEdit(i) {
     </form>`, {
     click: async (act) => {
       if (act !== "del") return;
+      let prevSets = null;
       const emptied = await queue(async () => {
         const rec = await db.get("workouts", L.logId(key));
         if (!rec || rec.sets[i]?.exId !== x.exId) return null;
+        prevSets = [...rec.sets];
         await saveDay(key, L.removeSetAt(rec.sets, i), rec);
         openDrop = null;
         // Its last set: the card stays on screen, empty, like a just-added exercise.
@@ -843,6 +845,16 @@ function openSetEdit(i) {
       if (emptied) document.getElementById("panel-dialog").addEventListener("close", () => setTimeout(() => focusEntry(emptied), 0), { once: true });
       closePanel();
       announce(`${name}: set deleted. ${plural(await daySetCount(key), "set")} on this day.`);
+      if (prevSets) {
+        offerUndo(`Deleted ${name} set.`, async () => {
+          await queue(async () => {
+            const cur = await db.get("workouts", L.logId(key));
+            await saveDay(key, prevSets, cur);
+          });
+          await rerender();
+          announce(`Restored ${name} set.`);
+        });
+      }
     },
     submit: async (form) => {
       const p = L.parseReps(form.elements.reps.value);
