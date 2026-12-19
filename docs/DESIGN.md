@@ -1,0 +1,29 @@
+# genki — Design System (`DESIGN.md`)
+
+Apple-native, calm, zero-dependency phone-first PWA design contract (`390×844` primary, `320×568` floor). Preserves `genki`'s sage-green athletic palette, four-theme WCAG contrast floors (`scripts/check.mjs`), offline-only coaching discipline (no in-app AI), and Today/Settings layout stability.
+
+## 1. Palette & Contrast Floors
+
+All four modes (Light, Dark, Light High-Contrast, Dark High-Contrast) are enforced by `npm run check`:
+- **Canvas & Surfaces:** `#eef1ea` / `#ffffff` / `#e4e9e0` (Light); `#111511` / `#1d241e` / `#2a332b` (Dark); high-contrast deepens ink/muted to `>= 10:1` and edges to `>= 3:1`.
+- **Accents:** Sage green `--accent` (`#1d7449` / `#52c486`) plus distinct semantic macro colors (`--protein`, `--carbs`, `--fat`) meeting `>= 4.5:1` (`>= 7:1` in high-contrast).
+- **Liquid Glass Chrome:** Floating 4-tab capsule and sticky header use `backdrop-filter: saturate(180%) blur(24px)` with `1px` specular inner top highlight (`--glass-highlight`), switching to 95%-opaque solid-bordered surfaces in `[data-contrast="more"]`.
+
+## 2. Typography & Tabular Numerals
+
+- **Font stack:** `-apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, sans-serif`.
+- **Tabular numerals:** `font-variant-numeric: tabular-nums` on every weight (`lb`/`kg`), calorie/macro readout, set/rep row, rest timer countdown, fasting clock, and split table.
+- **Input floor:** `>= 16px` (`17px` in `.lift-in input`) so iOS Safari never auto-zooms while logging sets or meals.
+
+## 3. Native iOS Chrome, Sheets & Motion
+
+- **Floating 4-Tab Capsule:** Translucent Liquid Glass pill bar with active `--accent-soft` capsule highlight and `>= 44px` tap targets.
+- **Dynamic-Island-Style Floating Rest Timer & Undo Bar:** Pill-radius overlays floating cleanly above the tab capsule with spring entrance animation (`--spring-sheet`).
+- **Bottom Sheets (`#data-dialog`, `#panel-dialog`):** `28px` top radii, centered grabber pill, `@starting-style` + `transition-behavior: allow-discrete` spring slide-up/down, and blurred backdrop.
+- **View Transitions & Springs:** `document.startViewTransition()` on tab switches with pinned header and tab bar; CSS `linear()` springs (`--spring-snappy`) on buttons, drop-set chevrons, and tap feedback; complete `@media (prefers-reduced-motion: reduce)` disablement.
+
+## 4. Layout & Domain Guardrails
+
+- **Never alter Today or Settings layout structure without explicit owner approval.**
+- Keep `genki` 100% free of in-app AI (reviews run offline via `/genki-review`).
+- Never hand-edit `foods/*.json`; strict CSP (`script-src 'self'`).

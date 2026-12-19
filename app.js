@@ -106,9 +106,11 @@ const RENDER = {
 
 // Views read IndexedDB, so rendering is async; a newer render wins over a slower older one.
 let renderSeq = 0;
+let lastRenderedTab = null;
 async function render() {
   const seq = ++renderSeq;
   const tab = currentTab();
+  const switchedTab = lastRenderedTab !== null && lastRenderedTab !== tab;
   document.title = `${tab[0].toUpperCase()}${tab.slice(1)} · genki`;
   for (const b of document.querySelectorAll(".tabs button")) {
     const on = b.dataset.tab === tab;
@@ -124,13 +126,24 @@ async function render() {
       <p><button type="button" class="btn" data-act="render-retry">Try again</button></p></div>`;
   }
   if (seq !== renderSeq) return;
-  // Keep focus on the same control across the re-render (a day arrow, a toggle).
-  const active = view.contains(document.activeElement) ? focusKey(document.activeElement) : null;
-  view.innerHTML = banner + html;
-  const again = active && view.querySelector(active);
-  if (again && !again.disabled) again.focus({ preventScroll: true });
-  else if (active) view.focus({ preventScroll: true });
-  restoreFocus(view);
+  const commit = () => {
+    // Keep focus on the same control across the re-render (a day arrow, a toggle).
+    const active = view.contains(document.activeElement) ? focusKey(document.activeElement) : null;
+    view.innerHTML = banner + html;
+    const again = active && view.querySelector(active);
+    if (again && !again.disabled) again.focus({ preventScroll: true });
+    else if (active) view.focus({ preventScroll: true });
+    restoreFocus(view);
+  };
+  const reducedMotion = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+  if (switchedTab && typeof document.startViewTransition === "function" && !reducedMotion) {
+    const vt = document.startViewTransition(commit);
+    vt.ready.catch(() => {});
+    vt.finished.catch(() => {});
+  } else {
+    commit();
+  }
+  lastRenderedTab = tab;
 }
 
 setRerender(() => render());

@@ -2,7 +2,7 @@
 // foods/ are runtime-cached on demand when first fetched), then every
 // same-origin GET is served network first (fresh code when online), falling
 // back to cache when offline or after a short timeout ("lie-fi").
-const CACHE = "genki-v9";
+const CACHE = "genki-v10";
 const NET_TIMEOUT_MS = 2500;
 const SHELL = ["./", "index.html", "styles.css", "app.js", "db.js", "backup.js", "sync.js", "sync-view.js", "merge.js", "ui.js", "contrast.js", "nutrition.js", "foods.js", "nutrition-view.js", "weight.js", "weight-view.js", "mfp.js", "workouts.js", "workouts-view.js", "progress.js", "progress-view.js", "trackers.js", "trackers-view.js", "coach.js", "coach-view.js", "barcode.js", "openfoodfacts.js", "scan-view.js", "scans.js", "scans-view.js", "account.js", "account-view.js", "account-config.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png"];
 
