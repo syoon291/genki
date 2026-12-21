@@ -5,6 +5,7 @@ import * as db from "./db.js";
 import { MEALS, profileProblems, targets, dayKey, sumEntries, mealForHour, dayTotalsMessage } from "./nutrition.js";
 import { fromMyFood, makeEntry, mealEntries } from "./foods.js";
 import { todayCoach, proteinWeek, proteinWeekText, weekCompare, weekCompareLines, biggestWin, mealIdeas, weekWindow } from "./coach.js";
+import { dailyTipCard } from "./notes-view.js";
 import { esc, int, dec1, newId, announce } from "./ui.js";
 
 let rerender = () => {};
@@ -57,8 +58,9 @@ export async function coachCards(data = null) {
     ? `${win ? `<p class="win"><span class="stat-label">Biggest win</span>${esc(win.text)}</p>` : ""}${lines.length ? `<dl class="coach-facts">${lines.map((l) => `<div><dt>${esc(l.label)}</dt><dd>${esc(l.text)}</dd></div>`).join("")}</dl>` : ""}`
     : `<p class="coach-line">Log food for a few days and this card compares the week with the last one.</p>`;
   const weekCard = `<div class="card coach"><span class="stat-label">This week</span>${weekBody}</div>`;
+  const tipCard = dailyTipCard(today);
 
-  return `<h3>Coach</h3>${todayCard}${weekCard}`;
+  return `<h3>Coach</h3>${todayCard}${weekCard}${tipCard}`;
 }
 
 let busy = false;

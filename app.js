@@ -18,11 +18,12 @@ import { handleScanClick, setScanRerender } from "./scans-view.js";
 import { fastingCard, dayTrackersCard, handleTrackerClick, setTrackerRerender, initFastClock } from "./trackers-view.js";
 import { workoutsView, todayWorkoutCard, handleLiftClick, handleLiftInput, handleLiftSubmit, setLiftRerender, initRestTimer, showPlans, showLog } from "./workouts-view.js";
 import { coachCards, handleCoachClick, setCoachRerender } from "./coach-view.js";
+import { notesView, handleNotesClick, handleNotesInput, setNotesRerender, afterNotesRender } from "./notes-view.js";
 import { weekWindow } from "./coach.js";
 import { initContrast, setContrast, contrastSection } from "./contrast.js";
 import { accountsOn, accountSection, handleAccountAct, handleAccountSubmit, setAccountHooks, clearAccountNote, accountAutoSync, accountErrorNotice, hideAccountNotice, acceptSignInLink, isSignInHash } from "./account-view.js";
 
-const TABS = ["today", "nutrition", "workouts", "progress"];
+const TABS = ["today", "nutrition", "workouts", "progress", "notes"];
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = $("#view");
 const dialog = $("#data-dialog");
@@ -102,6 +103,7 @@ const RENDER = {
   nutrition: () => (storeError ? `<h2>Nutrition</h2>` : nutritionView()),
   workouts: () => (storeError ? `<h2>Workouts</h2>` : workoutsView()),
   progress: () => (storeError ? `<h2>Progress</h2>` : progressView()),
+  notes: () => notesView(),
 };
 
 // Views read IndexedDB, so rendering is async; a newer render wins over a slower older one.
@@ -116,6 +118,12 @@ async function render() {
     const on = b.dataset.tab === tab;
     b.classList.toggle("on", on);
     if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  }
+  const notesBtn = $("#notes-btn");
+  if (notesBtn) {
+    const onNotes = tab === "notes";
+    notesBtn.classList.toggle("on", onNotes);
+    if (onNotes) notesBtn.setAttribute("aria-current", "page"); else notesBtn.removeAttribute("aria-current");
   }
   const banner = storeError ? `<div class="card warn-card" role="alert"><strong>Storage is unavailable.</strong> <span class="small">${esc(storeError)} Nothing you enter will be saved.</span></div>` : "";
   let html;
@@ -134,6 +142,7 @@ async function render() {
     if (again && !again.disabled) again.focus({ preventScroll: true });
     else if (active) view.focus({ preventScroll: true });
     restoreFocus(view);
+    if (tab === "notes") afterNotesRender();
   };
   const reducedMotion = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
   if (switchedTab && typeof document.startViewTransition === "function" && !reducedMotion) {
@@ -154,6 +163,7 @@ setProgressRerender(() => render());
 setScanRerender(() => render());
 setTrackerRerender(() => render());
 setCoachRerender(() => render());
+setNotesRerender(() => render());
 initPanel();
 initRestTimer();
 initFastClock();
@@ -172,11 +182,14 @@ view.addEventListener("click", (e) => {
     hideSyncNotice().then(() => render(), (err) => alert(`That did not work: ${err.message}`));
     return;
   }
-  const handler = act.startsWith("lift-") ? handleLiftClick : act.startsWith("w-") ? handleWeightClick : act.startsWith("p-") ? handleProgressClick : act.startsWith("bs-") ? handleScanClick : act.startsWith("t-") ? handleTrackerClick : act.startsWith("c-") ? handleCoachClick : handleViewClick;
+  const handler = act.startsWith("lift-") ? handleLiftClick : act.startsWith("w-") ? handleWeightClick : act.startsWith("p-") ? handleProgressClick : act.startsWith("bs-") ? handleScanClick : act.startsWith("t-") ? handleTrackerClick : act.startsWith("c-") ? handleCoachClick : act.startsWith("note-") ? handleNotesClick : handleViewClick;
   handler(act, el).catch((err) => alert(`That did not work: ${err.message}`));
 });
-// Typing in the workout set rows and picking from its selects.
-for (const type of ["input", "change"]) view.addEventListener(type, (e) => { handleLiftInput(e).catch((err) => alert(`That did not work: ${err.message}`)); });
+// Typing in the workout set rows, picking from its selects, or searching Field Guide notes.
+for (const type of ["input", "change"]) view.addEventListener(type, (e) => {
+  if (handleNotesInput(e)) return;
+  handleLiftInput(e).catch((err) => alert(`That did not work: ${err.message}`));
+});
 // The workout day log's entry rows (Add, or Enter in the reps box).
 view.addEventListener("submit", (e) => {
   if (!e.target.matches("[data-lift-form]")) return;
@@ -350,6 +363,12 @@ async function openSheet(section = "", { keepNotes = false } = {}) {
   if (section) sheet.querySelector(`#${section}-title`)?.scrollIntoView({ block: "start" });
 }
 $("#data-btn").addEventListener("click", () => openSheet());
+$("#notes-btn")?.addEventListener("click", () => {
+  const next = currentTab() === "notes" ? "today" : "notes";
+  if (location.hash !== `#${next}`) location.hash = next;
+  else render();
+  window.scrollTo(0, 0);
+});
 
 sheet.addEventListener("click", async (e) => {
   const act = e.target.closest("[data-act]")?.dataset.act;

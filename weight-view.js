@@ -4,7 +4,7 @@
 // weight to the latest 7-day average, so the daily targets follow the trend.
 import * as db from "./db.js";
 import { dayKey, shiftDay, kgToLb } from "./nutrition.js";
-import { summary, trend, sortWeighIns, averageEnding, weightAxis, daysBetween, weightProblem, validDate, parseWeighInCsv, round1, weighInMessage } from "./weight.js";
+import { summary, fourWeekRatePct, trend, sortWeighIns, averageEnding, weightAxis, daysBetween, weightProblem, validDate, parseWeighInCsv, round1, weighInMessage } from "./weight.js";
 import { esc, dec1, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn, backBtn } from "./ui.js";
 
 let rerender = () => {};
@@ -68,11 +68,13 @@ export async function weightCard(data = null) {
   }
   const goal = profile?.goalKg ?? null;
   const s = summary(list, goal);
+  const rate = fourWeekRatePct(list);
   const towardGoal = (d) => (goal !== null && s.start !== null ? Math.sign(d) === Math.sign(goal - s.start) : d < 0);
   const weekDiff = s.weekChange === null ? null : toView(s.weekChange, unit);
+  const rateText = rate ? `<span class="hint weight-rate">${rate.weeks}-wk pace ${signed(rate.pctPerWeek)}%&nbsp;BW/wk</span>` : "";
   const change = weekDiff === null
     ? `<span class="hint">Change shows after two weeks</span>`
-    : `<span class="sum-left${Math.abs(s.weekChange) >= 0.05 && towardGoal(s.weekChange) ? " good-text" : ""}">${signed(weekDiff)} ${unit}</span><span class="hint"> vs last week</span>`;
+    : `<span class="sum-left${Math.abs(s.weekChange) >= 0.05 && towardGoal(s.weekChange) ? " good-text" : ""}">${signed(weekDiff)} ${unit}</span><span class="hint"> vs last week</span>${rateText}`;
 
   let progress = `<p class="hint">Set a goal weight in <button type="button" class="link-btn inline" data-act="n-profile">Profile &amp; targets</button> to track progress.</p>`;
   if (s.progress) {
@@ -180,7 +182,7 @@ async function openLog(date = dayKey(), { fromHistory = false } = {}) {
         <label class="field"><span>Day</span><input name="date" type="date" max="${today}" value="${esc(date)}" required></label>
         <label class="field"><span>Weight (kg)</span><input name="kg" type="number" inputmode="decimal" step="0.1" min="30" max="300" value="${existing ? esc(existing.kg) : ""}" autofocus><small class="hint" id="weigh-lb">${existing ? lb(existing.kg) : ""}</small></label>
       </div>
-      <p class="hint">One weigh-in per day: saving a day that has one replaces it.</p>
+      <p class="hint">Best signal: weigh every morning dry (flat hard floor, post-restroom, pre-food/water). Saving a day that already has a weigh-in replaces it.</p>
       <button class="btn" type="submit">Save</button>
       ${existing ? `<button class="btn danger" type="button" data-act="delete">Delete this weigh-in</button>` : ""}
       <p class="msg bad" role="status" id="weigh-msg"></p>

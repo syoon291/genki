@@ -157,6 +157,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: roun
 }
 .brand { font-size: 19px; font-weight: 760; margin: 0; display: flex; align-items: center; gap: 8px; letter-spacing: -.025em; }
 .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--accent); }
+.top-actions { display: flex; align-items: center; gap: 8px; }
 .icon-btn {
   width: 44px; height: 44px; border-radius: 999px; border: 1px solid var(--glass-border);
   display: grid; place-items: center;
@@ -164,6 +165,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: roun
   box-shadow: var(--glass-highlight);
   transition: transform .22s var(--spring-snappy), background-color .15s ease;
 }
+.icon-btn.on { background: var(--accent-soft); color: var(--accent-deep); border-color: transparent; }
 .icon-btn svg { width: 19px; height: 19px; }
 
 /* ---------- layout ---------- */
@@ -714,3 +716,87 @@ h3.lift-ex-name { margin: 0; font-size: 17px; color: var(--ink); text-transform:
 .lift-edit .btn { margin-top: 10px; }
 .lift-today-line { margin: 0 0 12px; font-weight: 600; overflow-wrap: anywhere; }
 .lift-today .link-btn { display: block; margin-top: 6px; }
+.weight-rate { display: block; margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+/* ---------- daily tips & Field Guide notes ---------- */
+.note-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.note-chip {
+  display: inline-flex; align-items: center;
+  padding: 3px 9px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent-deep);
+  font-size: 12px; font-weight: 700; letter-spacing: .01em;
+}
+.note-counter { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.note-daily-title { margin: 10px 0 4px; font-size: 18px; line-height: 1.28; letter-spacing: -.015em; }
+.note-quote {
+  margin: 10px 0 0; padding: 8px 12px;
+  border-left: 3px solid var(--accent);
+  background: var(--surface-2); border-radius: 0 10px 10px 0;
+  font-size: 14px; font-style: italic; color: var(--ink);
+}
+.note-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+.note-btn { min-height: 44px; font-size: 14px; padding: 8px 12px; }
+.note-progress { display: grid; gap: 10px; }
+.note-bar { height: 7px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.note-bar span {
+  display: block; height: 100%; width: 100%;
+  background: var(--accent); border-radius: 999px;
+  transform-origin: left center;
+  transition: transform .28s var(--spring-snappy);
+}
+.note-modes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.note-modes button { font-size: 13px; padding: 0 4px; min-width: 0; }
+.note-controls { display: grid; gap: 10px; margin: 14px 0 12px; }
+.note-search {
+  width: 100%; min-height: 44px; padding: 10px 14px;
+  font-size: 16px; border-radius: 14px;
+  border: 1px solid var(--field-line); background: var(--surface); color: var(--ink);
+}
+.note-search:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
+.note-pills {
+  display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.note-pills::-webkit-scrollbar { display: none; }
+.note-pill {
+  flex: none; min-height: 36px; padding: 6px 12px;
+  border-radius: 999px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--muted);
+  font-size: 13px; font-weight: 650; white-space: nowrap;
+  transition: transform .2s var(--spring-snappy), background-color .15s ease, color .15s ease;
+}
+.note-pill:active { transform: scale(.95); }
+.note-pill.on { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.note-list { display: grid; gap: 12px; }
+.note-list .card + .card { margin-top: 0; }
+.note-ch-title { margin: 8px 0 4px; font-size: 18px; line-height: 1.25; letter-spacing: -.015em; }
+.note-ch-sum { margin: 0 0 10px; line-height: 1.45; }
+.note-tldr { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.note-pill-stat {
+  font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums;
+  padding: 4px 8px; border-radius: 8px;
+  background: var(--surface-2); color: var(--ink);
+}
+.note-done-badge { font-size: 12px; font-weight: 700; color: var(--good); }
+.note-details { border-top: 1px solid var(--line); padding-top: 4px; }
+.note-details summary {
+  cursor: pointer; list-style: none; min-height: 44px;
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 14px; font-weight: 650; color: var(--accent);
+}
+.note-details summary::-webkit-details-marker { display: none; }
+.note-details summary::after { content: "▾"; font-size: 15px; transition: transform .2s var(--spring-snappy); }
+.note-details[open] summary::after { transform: rotate(180deg); }
+.note-body { display: grid; gap: 12px; padding-top: 4px; }
+.note-sec h5 { margin: 0 0 6px; font-size: 14px; font-weight: 700; color: var(--ink); }
+.note-sec ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.note-sec li { font-size: 14px; line-height: 1.5; color: var(--ink); font-variant-numeric: tabular-nums; }
+.note-read-btn { min-height: 44px; margin-top: 4px; font-size: 14px; }
+.note-video-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.note-video-body { margin: 4px 0 10px; line-height: 1.48; color: var(--ink); font-variant-numeric: tabular-nums; }
+.note-ext-link { display: inline-flex; align-items: center; min-height: 40px; font-size: 14px; color: var(--accent); font-weight: 650; }
+.note-jump { display: inline-flex; align-items: center; min-height: 44px; margin-top: 4px; padding: 0; border: 0; background: none; color: var(--accent); font-size: 14px; font-weight: 650; }
+@media (prefers-reduced-motion: reduce) {
+  .note-bar span, .note-pill, .note-details summary::after { transition: none !important; }
+  .note-pill:active { transform: none; }
+}

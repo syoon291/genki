@@ -69,6 +69,26 @@ export function summary(list, goalKg = null) {
   return { latest: { date: latest.date, kg: latest.kg }, avg, weekChange: prev === null ? null : avg - prev, start, progress: goalProgress(start, avg, goalKg) };
 }
 
+// Multi-week moving average rate of change in % body weight per week (up to
+// 4 weeks back, minimum 2 weeks so early cuts still get a signal). Uses the
+// trailing 7-day average at the latest weigh-in vs. `weeks` weeks earlier.
+// Returns { pctPerWeek, weeks, currentAvg, baselineAvg } or null.
+export function fourWeekRatePct(list, maxWeeks = 4) {
+  const sorted = sortWeighIns(list);
+  if (sorted.length < 2) return null;
+  const latest = sorted[sorted.length - 1];
+  const currentAvg = averageEnding(sorted, latest.date);
+  if (currentAvg === null || !(currentAvg > 0)) return null;
+  for (let w = maxWeeks; w >= 2; w--) {
+    const baseAvg = averageEnding(sorted, shiftDay(latest.date, -w * AVG_DAYS));
+    if (baseAvg !== null && baseAvg > 0) {
+      const pctPerWeek = (((currentAvg - baseAvg) / baseAvg) / w) * 100;
+      return { pctPerWeek, weeks: w, currentAvg, baselineAvg: baseAvg };
+    }
+  }
+  return null;
+}
+
 // How far from `start` toward `goal` the `current` weight is. Works for a goal
 // above the start too (gaining). pct is clamped to 0..1.
 export function goalProgress(start, current, goal) {

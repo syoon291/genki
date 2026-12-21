@@ -21,9 +21,14 @@
 <body>
   <header class="top">
     <h1 class="brand"><span class="dot" aria-hidden="true"></span>genki</h1>
-    <button id="data-btn" class="icon-btn" type="button" aria-label="Data and backup" aria-haspopup="dialog">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-    </button>
+    <div class="top-actions">
+      <button id="notes-btn" class="icon-btn" type="button" aria-label="Field guide and notes">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5V21.5"/><path d="M8 7h8M8 11h8"/></svg>
+      </button>
+      <button id="data-btn" class="icon-btn" type="button" aria-label="Data and backup" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+      </button>
+    </div>
   </header>
 
   <main id="view" tabindex="-1"></main>

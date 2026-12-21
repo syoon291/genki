@@ -1,7 +1,7 @@
 // Weigh-in maths and the CSV import. Every weight here is made up.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sortWeighIns, averageEnding, trend, summary, goalProgress, weightAxis, parseWeighInCsv, daysBetween, validDate, weightProblem } from "../weight.js";
+import { sortWeighIns, averageEnding, trend, summary, fourWeekRatePct, goalProgress, weightAxis, parseWeighInCsv, daysBetween, validDate, weightProblem } from "../weight.js";
 
 const w = (date, kg) => ({ date, kg });
 // Two weeks: 80.0 down by 0.1 a day, with one day missing.
@@ -47,6 +47,26 @@ test("summary with no weigh-ins, and with one week only", () => {
   const one = summary([w("2026-01-01", 70), w("2026-01-03", 69)]);
   assert.equal(one.weekChange, null);
   assert.equal(one.progress, null); // no goal
+});
+
+test("fourWeekRatePct computes multi-week % BW/week trend across 2 to 4 weeks", () => {
+  assert.equal(fourWeekRatePct([]), null);
+  assert.equal(fourWeekRatePct([w("2026-03-01", 80), w("2026-03-08", 79.4)]), null); // only 1 week apart
+  // 5 weeks of steady -0.6 kg/wk starting from 80.0 kg -> -0.75% BW/wk over 4 weeks.
+  const fiveWeeks = [
+    w("2026-03-01", 80.0),
+    w("2026-03-08", 79.4),
+    w("2026-03-15", 78.8),
+    w("2026-03-22", 78.2),
+    w("2026-03-29", 77.6),
+  ];
+  const r4 = fourWeekRatePct(fiveWeeks);
+  assert.equal(r4.weeks, 4);
+  assert.ok(Math.abs(r4.pctPerWeek - (-0.75)) < 1e-6);
+  // 3 weeks span falls back to 2-week window cleanly.
+  const r2 = fourWeekRatePct(fiveWeeks.slice(0, 3));
+  assert.equal(r2.weeks, 2);
+  assert.ok(Math.abs(r2.pctPerWeek - (-0.75)) < 1e-6);
 });
 
 test("goalProgress for losing, gaining, reaching and no goal", () => {
