@@ -1,8 +1,7 @@
-// genki app shell: four tabs (Today / Nutrition / Workouts / Progress) rendered into
-// (Today: the nutrition tiles, the coach cards from coach-view.js, the weight card from weight-view.js and the
-// workout card from workouts-view.js; Progress: the week views from progress-view.js)
-// <main id="view">, and the Data & backup sheet (JSON export/import, and the
-// Account section from account-view.js, and the Sync section from sync-view.js).
+// genki app shell: four tabs (Today / Nutrition / Workouts / Progress) plus Field Guide notes
+// (Today: Daily tip at top, Weight graph under it, trackers & workout, and boxed Macros at the bottom;
+// Progress: the week views from progress-view.js) rendered into <main id="view">,
+// and the Data & backup sheet (JSON export/import, Account, and Sync).
 // The tab is kept in the URL hash so a reload stays where you were.
 import * as db from "./db.js";
 import { buildBackup, backupFileName, parseBackup } from "./backup.js";
@@ -15,11 +14,9 @@ import { detectMfpFile, parseMfpNutrition, parseMfpWeights, parseMfpExercise, pl
 import { dayKey } from "./nutrition.js";
 import { progressView, handleProgressClick, setProgressRerender } from "./progress-view.js";
 import { handleScanClick, setScanRerender } from "./scans-view.js";
-import { fastingCard, dayTrackersCard, handleTrackerClick, setTrackerRerender, initFastClock } from "./trackers-view.js";
+import { dayTrackersCard, handleTrackerClick, setTrackerRerender } from "./trackers-view.js";
 import { workoutsView, todayWorkoutCard, handleLiftClick, handleLiftInput, handleLiftSubmit, setLiftRerender, initRestTimer, showPlans, showLog } from "./workouts-view.js";
-import { coachCards, handleCoachClick, setCoachRerender } from "./coach-view.js";
-import { notesView, handleNotesClick, handleNotesInput, setNotesRerender, afterNotesRender } from "./notes-view.js";
-import { weekWindow } from "./coach.js";
+import { notesView, dailyTipCard, handleNotesClick, handleNotesInput, setNotesRerender, afterNotesRender } from "./notes-view.js";
 import { initContrast, setContrast, contrastSection } from "./contrast.js";
 import { accountsOn, accountSection, handleAccountAct, handleAccountSubmit, setAccountHooks, clearAccountNote, accountAutoSync, accountErrorNotice, hideAccountNotice, acceptSignInLink, isSignInHash } from "./account-view.js";
 
@@ -51,10 +48,9 @@ function greeting(d = new Date()) {
 // cards share a single snapshot instead of repeating ~45 separate transactions.
 async function loadTodayData() {
   const today = dayKey();
-  const { lastWeek } = weekWindow(today);
   const batch = await db.readBatch(
-    ["meta", "weighIns", "workouts", "fasts", "days", "myFoods", "myMeals", "exercises"],
-    { entries: { index: "date", lower: lastWeek[0], upper: today } },
+    ["meta", "weighIns", "workouts", "days", "exercises"],
+    { entries: { index: "date", lower: today, upper: today } },
   );
   const meta = new Map(batch.meta.map((r) => [r.key, r.value]));
   const getMeta = (k, fallback = null) => (meta.has(k) ? meta.get(k) : fallback);
@@ -62,14 +58,10 @@ async function loadTodayData() {
     today,
     meta,
     getMeta,
-    recentEntries: batch.entries,
-    todayEntries: batch.entries.filter((e) => e.date === today),
+    todayEntries: batch.entries,
     weighIns: batch.weighIns,
     workouts: batch.workouts,
-    fasts: batch.fasts,
     days: batch.days,
-    myFoods: batch.myFoods,
-    myMeals: batch.myMeals,
     exercises: batch.exercises,
   };
 }
@@ -81,24 +73,25 @@ const RENDER = {
     <p class="sub">${esc(new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))}</p>`;
     if (storeError) return `${head}\n    <a class="btn ghost log-link" href="#nutrition">Log food</a>`;
     const [accountNotice, syncNotice, data] = await Promise.all([accountErrorNotice(), syncErrorNotice(), loadTodayData()]);
-    const [tiles, coach, fasting, trackers, weight, workout] = await Promise.all([
-      todayTiles(data),
-      coachCards(data),
-      fastingCard(data),
-      dayTrackersCard(data),
+    const [weight, trackers, workout, tiles] = await Promise.all([
       weightCard(data),
+      dayTrackersCard(data),
       todayWorkoutCard(data),
+      todayTiles(data),
     ]);
+    const tip = dailyTipCard(data.today);
     return `${head}
     ${accountNotice}
     ${syncNotice}
-    ${tiles}
-    <a class="btn ghost log-link" href="#nutrition">Log food</a>
-    ${coach}
-    ${fasting}
-    ${trackers}
+    ${tip}
     ${weight}
-    ${workout}`;
+    ${trackers}
+    ${workout}
+    <h3>Macros</h3>
+    <section class="card macros-box" aria-label="Today's macros">
+      ${tiles}
+      <a class="btn ghost log-link" href="#nutrition">Log food</a>
+    </section>`;
   },
   nutrition: () => (storeError ? `<h2>Nutrition</h2>` : nutritionView()),
   workouts: () => (storeError ? `<h2>Workouts</h2>` : workoutsView()),
@@ -162,11 +155,9 @@ initContrast();
 setProgressRerender(() => render());
 setScanRerender(() => render());
 setTrackerRerender(() => render());
-setCoachRerender(() => render());
 setNotesRerender(() => render());
 initPanel();
 initRestTimer();
-initFastClock();
 view.addEventListener("click", (e) => {
   const el = e.target.closest("[data-act]");
   if (!el || !view.contains(el)) return;
@@ -182,7 +173,7 @@ view.addEventListener("click", (e) => {
     hideSyncNotice().then(() => render(), (err) => alert(`That did not work: ${err.message}`));
     return;
   }
-  const handler = act.startsWith("lift-") ? handleLiftClick : act.startsWith("w-") ? handleWeightClick : act.startsWith("p-") ? handleProgressClick : act.startsWith("bs-") ? handleScanClick : act.startsWith("t-") ? handleTrackerClick : act.startsWith("c-") ? handleCoachClick : act.startsWith("note-") ? handleNotesClick : handleViewClick;
+  const handler = act.startsWith("lift-") ? handleLiftClick : act.startsWith("w-") ? handleWeightClick : act.startsWith("p-") ? handleProgressClick : act.startsWith("bs-") ? handleScanClick : act.startsWith("t-") ? handleTrackerClick : act.startsWith("note-") ? handleNotesClick : handleViewClick;
   handler(act, el).catch((err) => alert(`That did not work: ${err.message}`));
 });
 // Typing in the workout set rows, picking from its selects, or searching Field Guide notes.

@@ -63,13 +63,13 @@ export function afterNotesRender() {
 export function dailyTipCard(today = dayKey()) {
   const { tip, index, total, topicLabel: cat } = dailyTip(today, currentOffset(today));
   const quote = tip.quote ? `<blockquote class="note-quote">${esc(tip.quote)}</blockquote>` : "";
-  return `<article class="card coach note-daily" aria-label="Daily reminder">
+  return `<article class="card note-daily" aria-label="Daily reminder">
     <div class="note-meta-row">
       <span class="note-chip">${esc(cat)}</span>
       <span class="hint note-counter">Daily tip · ${index}/${total} · ${esc(tip.videoNum)}</span>
     </div>
     <h4 class="note-daily-title">${esc(tip.title)}</h4>
-    <p class="coach-line">${esc(tip.body)}</p>
+    <p class="note-daily-body">${esc(tip.body)}</p>
     ${quote}
     <div class="note-actions">
       <button type="button" class="btn ghost note-btn" data-act="note-another">Another tip</button>

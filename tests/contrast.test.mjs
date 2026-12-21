@@ -24,7 +24,7 @@ test("tokenBlocks layers dark and high contrast over light", () => {
 });
 
 test("a low-contrast token is reported", () => {
-  const css = readFileSync("styles.css", "utf8").replace("--muted: #444c46;", "--muted: #9aa79c;");
+  const css = readFileSync("styles.css", "utf8").replace(/--muted:\s*#[0-9a-f]{6};/i, "--muted: #9aa79c;");
   assert.ok(contrastFailures(css).some((f) => f.startsWith("light: --muted")));
 });
 

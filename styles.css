@@ -1,31 +1,32 @@
 :root {
-  /* Contrast floors (scripts/check.mjs enforces them): ink and muted 7:1 on
+  /* Warm Stone & Slate Blue palette (low-glare, eye-friendly).
+     Contrast floors (scripts/check.mjs enforces them): ink and muted 7:1 on
      bg, surface and surface-2; colored text 4.5:1 on all three; field lines
      and chart marks 3:1; --line a visible card edge. Change lightness, not hue. */
-  --bg: #eef1ea;
-  --surface: #ffffff;
-  --surface-2: #e4e9e0;
-  --ink: #16201a;
-  --muted: #444c46;
-  --line: #c5cfbd;
-  --field-line: #78847a;
-  --accent: #1d7449;
+  --bg: #f3f1ec;
+  --surface: #fdfcf9;
+  --surface-2: #e7e4dc;
+  --ink: #1c1d20;
+  --muted: #45474d;
+  --line: #ccc7bc;
+  --field-line: #72757c;
+  --accent: #2e5984;
   --accent-ink: #ffffff;
-  --accent-soft: #d8efe1;
-  --accent-deep: #166c43;
-  --protein: #385fc8;
-  --carbs: #8348c0;
-  --fat: #0d7083;
-  --good: #1d7449;
-  --bad: #b42d2d;
-  --warn: #8a5a0f;
-  --warn-soft: #f7ead2;
-  --shadow: 0 1px 2px rgba(22, 32, 26, .05), 0 8px 24px rgba(22, 32, 26, .06);
+  --accent-soft: #dce6f0;
+  --accent-deep: #214568;
+  --protein: #2e5984;
+  --carbs: #855224;
+  --fat: #246660;
+  --good: #25684e;
+  --bad: #a63430;
+  --warn: #855213;
+  --warn-soft: #f5e9d2;
+  --shadow: 0 1px 2px rgba(28, 29, 32, .05), 0 8px 24px rgba(28, 29, 32, .06);
   --glass-bg: color-mix(in srgb, var(--surface) 78%, transparent);
   --glass-top-bg: color-mix(in srgb, var(--bg) 78%, transparent);
   --glass-border: color-mix(in srgb, var(--line) 75%, transparent);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, .68);
-  --glass-shadow: 0 10px 32px rgba(22, 32, 26, .12), 0 2px 6px rgba(22, 32, 26, .06);
+  --glass-shadow: 0 10px 32px rgba(28, 29, 32, .12), 0 2px 6px rgba(28, 29, 32, .06);
   --radius: 20px;
   --tabs-h: 62px;
   --tabs-gap: 10px;
@@ -37,30 +38,30 @@
     0, 0.008, 0.032 2.2%, 0.13 5.5%, 0.34 11%, 0.61 18%, 0.83 26%,
     0.95 35%, 1.01 46%, 1.015 58%, 1.003 74%, 1
   );
-  --chart-2: #778479;
+  --chart-2: #72757c;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #111511;
-    --surface: #1d241e;
-    --surface-2: #2a332b;
-    --ink: #e9efe9;
-    --muted: #bac3bb;
-    --line: #3b463c;
-    --field-line: #708175;
-    --accent: #52c486;
-    --accent-ink: #0b1a11;
-    --accent-soft: #1f3a2a;
-    --accent-deep: #52c486;
-    --protein: #86a5ff;
-    --carbs: #c49cf2;
-    --fat: #5cc8dc;
-    --good: #52c486;
-    --bad: #f07a6e;
-    --warn: #e3b25c;
-    --warn-soft: #3a2f1c;
-    --chart-2: #708273;
+    --bg: #151618;
+    --surface: #1f2125;
+    --surface-2: #2b2e33;
+    --ink: #eceae4;
+    --muted: #c2c0b9;
+    --line: #3e4249;
+    --field-line: #7f848d;
+    --accent: #82b0df;
+    --accent-ink: #0f1720;
+    --accent-soft: #223244;
+    --accent-deep: #a6c9ec;
+    --protein: #8bb5e2;
+    --carbs: #dda972;
+    --fat: #6ec4bd;
+    --good: #72c49e;
+    --bad: #f08e86;
+    --warn: #e2b56b;
+    --warn-soft: #382e1e;
+    --chart-2: #7f848d;
     --shadow: 0 1px 2px rgba(0, 0, 0, .32), 0 10px 28px rgba(0, 0, 0, .28);
     --glass-bg: color-mix(in srgb, var(--surface) 76%, transparent);
     --glass-top-bg: color-mix(in srgb, var(--bg) 76%, transparent);
@@ -75,44 +76,44 @@
    Text 7:1 or more, field lines and chart marks 4.5:1, every edge 3:1. Both
    blocks set the same tokens, so the dark one fully replaces the light one. */
 :root[data-contrast="more"] {
-  --bg: #eef1ea;
+  --bg: #f3f1ec;
   --surface: #ffffff;
-  --surface-2: #e4e9e0;
-  --ink: #0e1410;
-  --muted: #303531;
-  --line: #7b877d;
-  --field-line: #5f6961;
-  --accent: #155536;
-  --accent-deep: #0f4f30;
-  --protein: #294694;
-  --carbs: #623292;
-  --fat: #0a5260;
-  --good: #155536;
-  --bad: #8d2323;
-  --warn: #67430b;
-  --chart-2: #5f6961;
+  --surface-2: #e7e4dc;
+  --ink: #101114;
+  --muted: #2c2e33;
+  --line: #7a7770;
+  --field-line: #5b5d63;
+  --accent: #1d4064;
+  --accent-deep: #153352;
+  --protein: #1d4064;
+  --carbs: #613a14;
+  --fat: #164b47;
+  --good: #164d38;
+  --bad: #7d1f1c;
+  --warn: #633c0a;
+  --chart-2: #5b5d63;
   --glass-bg: color-mix(in srgb, var(--surface) 95%, transparent);
   --glass-top-bg: color-mix(in srgb, var(--bg) 95%, transparent);
   --glass-border: var(--line);
 }
 @media (prefers-color-scheme: dark) {
   :root[data-contrast="more"] {
-    --bg: #080a08;
-    --surface: #151a16;
-    --surface-2: #212822;
+    --bg: #0b0c0e;
+    --surface: #17191d;
+    --surface-2: #22252b;
     --ink: #ffffff;
-    --muted: #cfd6d0;
-    --line: #596a5b;
-    --field-line: #829287;
-    --accent: #5ac78c;
-    --accent-deep: #83d5a9;
-    --protein: #95b0ff;
-    --carbs: #c8a3f3;
-    --fat: #5cc8dc;
-    --good: #5ac78c;
-    --bad: #f49b92;
-    --warn: #e3b25c;
-    --chart-2: #819384;
+    --muted: #d6d4ce;
+    --line: #646872;
+    --field-line: #8a8f99;
+    --accent: #9bc4ee;
+    --accent-deep: #b8d6f5;
+    --protein: #9bc4ee;
+    --carbs: #e9bb89;
+    --fat: #84d6cf;
+    --good: #86d6b0;
+    --bad: #f7a29b;
+    --warn: #ecc27a;
+    --chart-2: #8a8f99;
     --glass-bg: color-mix(in srgb, var(--surface) 95%, transparent);
     --glass-top-bg: color-mix(in srgb, var(--bg) 95%, transparent);
     --glass-border: var(--line);
@@ -620,36 +621,24 @@ fieldset.plain legend { padding: 0; margin-bottom: 6px; }
 .export { margin-top: 24px; display: grid; gap: 6px; }
 .export .hint { margin: 0; text-align: center; }
 
-/* ---------- day trackers (fasting, water, exercise) ---------- */
-.fast .bar { margin: 10px 0 4px; }
-.fast > .btn, .fast .stack { margin-top: 12px; }
-.fast .foot-actions { margin-top: 10px; }
-.fast-clock { font-variant-numeric: tabular-nums; }
-.fast .right, .fast .sum-row .muted { white-space: nowrap; }
-.reminder { margin: 10px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); color: var(--ink); font-size: 14px; }
-.reminder strong { color: var(--accent-deep); }
-.tracker .stat-value .of { font-size: 16px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
-.tracker .net { color: var(--ink); }
-.tracker > .btn { margin-top: auto; }
-.tracker .hint + .btn { margin-top: 10px; }
-.stepper { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
-.stepper .icon-btn { width: 100%; }
+/* ---------- daily exercise card ---------- */
+.exercise-card .sum-row { align-items: center; gap: 12px; }
+.exercise-card .small-btn { width: auto; min-height: 44px; padding: 8px 14px; flex: none; }
+.exercise-card .hint { margin: 8px 0 0; }
 .icon-btn.primary { background: var(--accent); color: var(--accent-ink); }
 .icon-btn:disabled { background: var(--surface); color: var(--muted); opacity: .5; cursor: not-allowed; }
-.tracker .link-btn { align-self: flex-start; }
 
-/* ---------- coach cards ---------- */
-.coach .stat-label { display: block; }
-.coach-line { margin: 6px 0 0; line-height: 1.45; }
-.coach-sub { font-size: 13px; font-weight: 650; color: var(--muted); margin: 16px 0 8px; }
-.coach .ideas { box-shadow: none; }
-.win { margin: 6px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--accent-soft); color: var(--ink); font-weight: 600; line-height: 1.4; }
-.win .stat-label { color: var(--accent-deep); margin-bottom: 2px; }
-.coach-facts { margin: 12px 0 0; }
-.coach-facts div { padding: 10px 0; border-top: 1px solid var(--line); }
-.coach-facts div:first-child { border-top: 0; padding-top: 0; }
-.coach-facts dt { font-size: 13px; font-weight: 600; color: var(--muted); }
-.coach-facts dd { margin: 2px 0 0; line-height: 1.4; font-variant-numeric: tabular-nums; }
+/* ---------- boxed macros section (Today bottom) ---------- */
+.macros-box { padding: 14px; }
+.macros-box .stat {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 13px 14px;
+  box-shadow: none;
+}
+.macros-box .stat.mini { padding: 11px 13px; }
+.macros-box .log-link { margin-top: 12px; }
 
 /* Account: the privacy note before sign-in */
 .privacy { margin: 8px 0 12px; font-size: 14px; }
@@ -728,6 +717,7 @@ h3.lift-ex-name { margin: 0; font-size: 17px; color: var(--ink); text-transform:
 }
 .note-counter { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .note-daily-title { margin: 10px 0 4px; font-size: 18px; line-height: 1.28; letter-spacing: -.015em; }
+.note-daily-body { margin: 6px 0 0; line-height: 1.45; }
 .note-quote {
   margin: 10px 0 0; padding: 8px 12px;
   border-left: 3px solid var(--accent);

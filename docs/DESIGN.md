@@ -1,12 +1,12 @@
 # genki — Design System (`DESIGN.md`)
 
-Apple-native, calm, zero-dependency phone-first PWA design contract (`390×844` primary, `320×568` floor). Preserves `genki`'s sage-green athletic palette, four-theme WCAG contrast floors (`scripts/check.mjs`), offline-only coaching discipline (no in-app AI), and Today/Settings layout stability.
+Apple-native, calm, zero-dependency phone-first PWA design contract (`390×844` primary, `320×568` floor). Uses a low-glare **Warm Stone & Slate Blue** palette, four-theme WCAG contrast floors (`scripts/check.mjs`), offline-only discipline (no in-app AI, no Coach cards), and Today/Settings layout stability.
 
 ## 1. Palette & Contrast Floors
 
 All four modes (Light, Dark, Light High-Contrast, Dark High-Contrast) are enforced by `npm run check`:
-- **Canvas & Surfaces:** `#eef1ea` / `#ffffff` / `#e4e9e0` (Light); `#111511` / `#1d241e` / `#2a332b` (Dark); high-contrast deepens ink/muted to `>= 10:1` and edges to `>= 3:1`.
-- **Accents:** Sage green `--accent` (`#1d7449` / `#52c486`) plus distinct semantic macro colors (`--protein`, `--carbs`, `--fat`) meeting `>= 4.5:1` (`>= 7:1` in high-contrast).
+- **Canvas & Surfaces:** Warm Stone `#f3f1ec` / `#fdfcf9` / `#e7e4dc` (Light); Matte Warm Charcoal `#151618` / `#1f2125` / `#2b2e33` (Dark); high-contrast deepens ink/muted to `>= 10:1` and edges to `>= 3:1`.
+- **Accents:** Calm Nordic Slate Blue `--accent` (`#2e5984` / `#82b0df`) plus muted harmonious macro tones (`--protein` slate blue, `--carbs` warm amber-bronze, `--fat` eucalyptus teal) meeting `>= 4.5:1` (`>= 7:1` in high-contrast).
 - **Liquid Glass Chrome:** Floating 4-tab capsule and sticky header use `backdrop-filter: saturate(180%) blur(24px)` with `1px` specular inner top highlight (`--glass-highlight`), switching to 95%-opaque solid-bordered surfaces in `[data-contrast="more"]`.
 
 ## 2. Typography & Tabular Numerals
