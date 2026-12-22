@@ -60,6 +60,8 @@ Before anything is typed, the sheet shows **My meals** (most recently used first
 
 **Share of today's targets.** Every preview (amount step, quick add, my meal, edit entry) shows the calories, protein, carbs and fat, any fiber, sugar and sodium, and, with a profile, what share of each daily target that is ("23 % of today's calories"; "each day" when several days are pressed). `pctOfTargets` in `nutrition.js`.
 
+When a food search finds neither foods nor meals, **Add from a label** opens Quick add with the search text as the name and keeps the selected meal and dates. The shortcut is for logging, not the recipe ingredient picker.
+
 **Quick add** takes a name, kcal and protein (carbs, fat, fiber, sugar and sodium optional) straight from a label, logged as one serving, and can save it to my foods.
 
 **My foods** are the owner's own items with per-serving numbers (name, optional brand or place, serving label, optional serving weight, kcal, protein, carbs, fat, and optional fiber, sugar and sodium). The My foods sheet lists, creates, edits and deletes them; each use bumps a counter and a last-used time. The brand shows under the name and is searched with it ("qdoba bowl").
@@ -129,13 +131,13 @@ Both tables are trimmed to energy, protein, fat and carbohydrate per 100 g, one 
 
 | File | Source | Kept | License |
 |------|--------|------|---------|
-| `foods-jp.json` | MEXT Standard Tables of Food Composition in Japan 2020 (8th revised edition), English names matched by food number from the 2015 English edition | 2,184 of 2,478 foods: those new in 2020 have no official English name and are left out (owner decision: English names only) | Public Data License of the Government of Japan (CC BY 4.0 compatible): credit the source |
-| `foods-us.json` | USDA FoodData Central, SR Legacy (April 2018) | 6,152 generic foods with up to 3 household portions each; baby, fast-food, restaurant, branded, lab-reference and regional native categories and brand-named rows are left out | Public domain (CC0) |
+| `foods/jp.json` | MEXT Standard Tables of Food Composition in Japan 2020 (8th revised edition), English names matched by food number from the 2015 English edition | 2,184 of 2,478 foods: those new in 2020 have no official English name and are left out (owner decision: English names only) | Public Data License of the Government of Japan (CC BY 4.0 compatible): credit the source |
+| `foods/us.json` | USDA FoodData Central, SR Legacy (April 2018) | 6,152 generic foods with up to 3 household portions each; baby, fast-food, restaurant, branded, lab-reference and regional native categories and brand-named rows are left out | Public domain (CC0) |
 
 MEXT values: estimates in parentheses are kept as numbers, "Tr" counts as 0, protein is the nitrogen-based value (amino-acid value when missing), fat is total lipid, carbs are total carbohydrate as on a label. USDA: energy 1008, protein 1003, fat 1004, carbohydrate by difference 1005.
 
-`scripts/build-foods.mjs` rebuilds both files from the downloaded sources (the URLs are in its header; see [local-dev.md](local-dev.md#food-tables)). It is run by hand when a source updates, never in CI, and its output is committed. `scripts/check.mjs` fails if a table is missing from the service worker's cache list or has a malformed row.
+`scripts/build-foods.mjs` rebuilds both files from the downloaded sources (the URLs are in its header; see [local-dev.md](local-dev.md#food-tables)). It is run by hand when a source updates, never in CI, and its output is committed. `scripts/check.mjs` fails if a table is missing or has a malformed row.
 
 ## Today tab
 
-The Today tab's Calories and Protein tiles, and smaller Carbs and Fat tiles under them, show what is left of today's targets (or how far over: the hint reads "over · target Ng"), with a bar; without a profile they show what was eaten and point to the profile. The Nutrition tab's summary card has a bar for each of the four. Below the tiles, Today shows the weight card ([weight.md](weight.md)).
+The Today tab's Calories and Protein tiles, and smaller Carbs and Fat tiles under them, show what is left of today's targets (or how far over: the hint reads "over · target Ng"), with a bar; without a profile they show what was eaten and point to the profile. The Nutrition tab's summary card has a bar for each of the four. Today groups the tiles at the bottom in the Macros card, below weight, exercise and workouts.

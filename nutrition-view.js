@@ -478,7 +478,9 @@ function foodFlow(ctx, swap) {
       hits = new Map(list.map((f) => [f.id, f]));
       if (meals.length) html += `<h3>My meals</h3><ul class="entries">${meals.map(mealRow).join("")}</ul>`;
       if (list.length) html += `${meals.length ? "<h3>Foods</h3>" : ""}<ul class="entries">${list.map(resultRow).join("")}</ul>`;
-      if (!list.length && !meals.length) html += `<p class="hint">Nothing matches "${esc(q)}". Try fewer or shorter words${log ? ", or quick-add it" : ""}.</p>`;
+      if (!list.length && !meals.length) html += `
+        <p class="hint">Nothing matches “${esc(q)}”. Try a shorter name.</p>
+        ${log ? `<button type="button" class="btn ghost" data-act="quick">Add from a label</button>` : ""}`;
     }
     box.innerHTML = html;
   }
