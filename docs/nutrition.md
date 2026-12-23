@@ -42,6 +42,8 @@ Once there are weigh-ins, the profile's weight follows their latest 7-day averag
 
 ## Food log
 
+Each meal header pairs a time-of-day icon with a text label and an Add button named for that meal. Populated headers summarize calories and protein; Save as meal stays beneath the entries. The compact empty header still opens the same search and quick-add flow.
+
 Each log entry is one food eaten on one local day (`YYYY-MM-DD`) in one meal (breakfast, lunch, dinner, snacks). An entry stores its nutrients **per unit** (`base`) and the `amount` of units eaten, so editing the amount re-scales it, and later edits to a saved food never rewrite past days. Record shapes are in [data-flow.md](data-flow.md#store).
 
 The tab shows one day at a time (arrows step back and forward, never past today; the day label returns to today). For each meal: its entries (each showing its calories large with a small "kcal" unit, protein below; tap one to change the amount or meal, or remove it), an add button and, once it has entries, **Save as meal** (see [My meals](#my-meals)). When the day is empty and the day before has entries, a "Repeat" button copies them in. A second tap on Repeat while it is still copying is ignored, so the day is not doubled; the water buttons are not guarded, as rapid repeats are legitimate. "Remove from log" offers an Undo bar (`offerUndo`, [frontend.md](frontend.md#screen-reader-announcements)) that puts the entry back; the restore re-stamps `editedAt`, so it beats the delete tombstone when sync merges. Adding, changing or removing food tells screen readers the day's calories and protein against the targets ([frontend.md](frontend.md#screen-reader-announcements)).

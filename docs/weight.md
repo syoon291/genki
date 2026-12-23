@@ -2,6 +2,7 @@
 owns:
   - weight.js
   - weight-view.js
+  - tests/instrument-view.test.mjs
   - scans.js
   - scans-view.js
 status: current
@@ -9,7 +10,7 @@ status: current
 
 # Weight
 
-Weigh-ins live on the Today tab, under the nutrition tiles: a weight card with the 7-day average, the change on last week, progress to the goal weight, and a chart. Daily weight swings by 0.5-1 kg, so everything the card shows is built on the 7-day average, not the day's number.
+Weigh-ins live on the Today tab, below the daily tip: a weight card with the 7-day average, the change on last week, progress to the goal weight, and a chart. Daily weight swings by 0.5-1 kg, so everything the card shows is built on the 7-day average, not the day's number.
 
 | File | Role |
 |------|------|
@@ -34,7 +35,7 @@ A weigh-in is one weight in kg for one local day (store `weighIns`, keyed by the
 
 ## Chart
 
-An inline SVG: solid grey dots for each weigh-in (`--muted`, so they hold 7:1 in every theme), a green line for the 7-day average, a dashed green line at the goal weight, and, with a target date, a dotted plan line from the start weight on the first weigh-in day to the goal on the target date. Ranges: 1M (30 days), 3M (91 days, the default) and All (the first weigh-in to the latest, extended to the target date when that is later). The y axis pads a narrow range to at least 2 kg and steps in round numbers; the goal is always kept in view. The SVG has a text label summarising it for screen readers.
+An inline SVG: solid dots for measurements, a slate average line with a shaded area between real observations and a ring at the latest average, a dashed green line at the goal weight, and, with a target date, a dotted plan line from the start weight on the first weigh-in day to the goal on the target date. The goal value appears in the legend. A single observation has a marker but no trend line. Ranges: 1 month (30 days), 3 months (91 days, the default) and All time (the first weigh-in to the latest, extended to the target date when that is later). The y axis pads a narrow range to at least two display units and steps in round numbers; the goal is always kept in view. The SVG has a text label summarising it for screen readers.
 
 ## CSV import
 

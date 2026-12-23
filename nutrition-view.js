@@ -32,6 +32,14 @@ async function announceDay(action) {
 
 const mealLabel = (id) => MEALS.find((m) => m.id === id)?.label ?? "Snacks";
 
+// The day moves from sunrise to moonlight. The text label remains the accessible name.
+const mealPaths = {
+  breakfast: "M3 17h18M6 21h12M6 17a6 6 0 0 1 12 0M12 3v5M9 6l3-3 3 3M3 9l2 2m16-2-2 2",
+  lunch: "M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
+  dinner: "M20 15a9 9 0 0 1-11-11 9 9 0 1 0 11 11ZM17 3v6m-3-3h6",
+  snacks: "M3 5h14v9a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6ZM17 7h2a3 3 0 0 1 0 6h-2M6 9h8",
+};
+
 function dayTitle(key) {
   const today = dayKey();
   if (key === today) return "Today";
@@ -122,12 +130,16 @@ export async function nutritionView() {
       </button></li>`;
     }).join("");
     return `<section class="meal">
-      <div class="meal-head"><h3>${m.label}</h3><span class="hint">${g.entries.length ? `${int(g.totals.kcal)} kcal · ${int(g.totals.protein)}g P` : ""}</span></div>
-      ${rows ? `<ul class="entries">${rows}</ul>` : ""}
-      <div class="meal-actions">
-        <button type="button" class="add-btn" data-act="n-add" data-meal="${m.id}">+ Add to ${m.label.toLowerCase()}</button>
-        ${g.entries.length ? `<button type="button" class="link-btn" data-act="n-savemeal" data-meal="${m.id}" aria-label="Save ${m.label.toLowerCase()} as a meal">Save as meal</button>` : ""}
+      <div class="meal-head">
+        <svg class="meal-time" viewBox="0 0 24 24" aria-hidden="true"><path d="${mealPaths[m.id]}"/></svg>
+        <div class="meal-title">
+          <h3>${m.label}</h3>
+          ${g.entries.length ? `<span class="hint">${int(g.totals.kcal)} kcal · ${int(g.totals.protein)}g protein</span>` : ""}
+        </div>
+        <button type="button" class="meal-add" data-act="n-add" data-meal="${m.id}" aria-label="Add to ${m.label.toLowerCase()}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add</button>
       </div>
+      ${rows ? `<ul class="entries">${rows}</ul>` : ""}
+      ${g.entries.length ? `<button type="button" class="link-btn meal-save" data-act="n-savemeal" data-meal="${m.id}" aria-label="Save ${m.label.toLowerCase()} as a meal">Save as meal</button>` : ""}
     </section>`;
   }).join("");
 

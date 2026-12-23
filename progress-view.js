@@ -117,7 +117,11 @@ function calorieCard(d, { list = false } = {}) {
         <div class="right">${t ? `<span class="sum-left${avg.kcal > t.kcal ? " over-text" : ""}">${int(Math.abs(t.kcal - avg.kcal))}</span><span class="hint"> ${avg.kcal > t.kcal ? "over" : "under"}</span>` : ""}</div>
       </div>
       <p class="hint">${loggedLine(avg)}${t ? "" : ". Set up your profile in Nutrition for a target"}.</p>`
-    : `<p class="muted small">Nothing logged this week.</p>`;
+    : `<div class="week-start">
+        <strong>No meals logged this week</strong>
+        <p class="small muted">${esc(fmtDay(d.start))} – ${esc(fmtDay(d.days[6]))} · A bar appears for each day you log food.</p>
+        <a href="#nutrition">Open nutrition</a>
+      </div>`;
   return `<div class="card prog">
     ${head}
     ${kcalChart(d)}
@@ -141,10 +145,10 @@ function kcalChart(d) {
   for (let v = 0; v <= top; v += step) ticks.push(`<line class="grid" x1="${CP.l}" x2="${CW - CP.r}" y1="${f(y(v))}" y2="${f(y(v))}"/><text class="tick" x="${CP.l - 6}" y="${f(y(v) + 4)}" text-anchor="end">${v >= 1000 ? `${v / 1000}k` : v}</text>`);
   const bars = wk.map((x, i) => {
     const cx = CP.l + i * bw;
-    const lbl = `<text class="tick${x.date === today ? " now" : ""}" x="${f(cx + bw / 2)}" y="${CH - 6}" text-anchor="middle">${esc(weekday(x.date, "narrow"))}</text>`;
+    const lbl = `<text class="tick${x.date === today ? " now" : ""}" x="${f(cx + bw / 2)}" y="${CH - 6}" text-anchor="middle">${esc(weekday(x.date))}</text>`;
     if (!x.n) return lbl;
     const over = t && x.n.kcal > t.kcal;
-    return `<rect class="kcal-bar${over ? " over" : ""}" x="${f(cx + bw * 0.18)}" y="${f(y(x.n.kcal))}" width="${f(bw * 0.64)}" height="${f(Math.max(0, y(0) - y(x.n.kcal)))}" rx="3"/>${lbl}`;
+    return `<rect class="kcal-bar${over ? " over" : ""}" x="${f(cx + bw * 0.2)}" y="${f(y(x.n.kcal))}" width="${f(bw * 0.6)}" height="${f(Math.max(0, y(0) - y(x.n.kcal)))}" rx="6"/>${lbl}`;
   }).join("");
   const target = t ? `<line class="target-line" x1="${CP.l}" x2="${CW - CP.r}" y1="${f(y(t.kcal))}" y2="${f(y(t.kcal))}"/>` : "";
   const said = wk.map((x) => `${weekday(x.date, "long")} ${x.n ? `${int(x.n.kcal)}` : "not logged"}`).join(", ");
