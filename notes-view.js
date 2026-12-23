@@ -64,16 +64,19 @@ export function dailyTipCard(today = dayKey()) {
   const { tip, index, total, topicLabel: cat } = dailyTip(today, currentOffset(today));
   const quote = tip.quote ? `<blockquote class="note-quote">${esc(tip.quote)}</blockquote>` : "";
   return `<article class="card note-daily" aria-label="Daily reminder">
+    <svg class="contours" viewBox="0 0 196 142" aria-hidden="true">
+      ${Array.from({ length: 12 }, (_, i) => `<path transform="translate(${i * 5} ${i * 6})" d="M0 0C49 3 23 53 72 55S122 13 152 47S143 111 198 112"/>`).join("")}
+    </svg>
     <div class="note-meta-row">
       <span class="note-chip">${esc(cat)}</span>
-      <span class="hint note-counter">Daily tip · ${index}/${total} · ${esc(tip.videoNum)}</span>
+      <span class="hint note-counter">Daily tip · ${index}/${total}</span>
     </div>
     <h4 class="note-daily-title">${esc(tip.title)}</h4>
     <p class="note-daily-body">${esc(tip.body)}</p>
     ${quote}
     <div class="note-actions">
-      <button type="button" class="btn ghost note-btn" data-act="note-another">Another tip</button>
-      <button type="button" class="btn ghost note-btn" data-act="note-open-chapter" data-chapter="${esc(tip.chapterId)}">Open notes</button>
+      <button type="button" class="btn ghost note-btn" data-act="note-another"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-.7 6M20 4v6h-6"/></svg>Another tip</button>
+      <button type="button" class="btn ghost note-btn" data-act="note-open-chapter" data-chapter="${esc(tip.chapterId)}" aria-label="Open notes for video ${esc(tip.videoNum)}">Open notes<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
     </div>
   </article>`;
 }

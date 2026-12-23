@@ -12,9 +12,9 @@ export function setWeightRerender(fn) { rerender = fn; }
 
 // The chart's range; resets on reload.
 const RANGES = [
-  { id: "1m", label: "1M", days: 30 },
-  { id: "3m", label: "3M", days: 91 },
-  { id: "all", label: "All", days: null },
+  { id: "1m", label: "1 month", days: 30 },
+  { id: "3m", label: "3 months", days: 91 },
+  { id: "all", label: "All time", days: null },
 ];
 let range = "3m";
 
@@ -57,9 +57,14 @@ export async function weightCard(data = null) {
   const unit = normalizeViewUnit(rawUnit);
   if (!list.length) {
     return `<h3>Weight</h3>
-    <div class="card empty">
-      <p><strong>No weigh-ins yet.</strong></p>
-      <p class="muted small">Weigh in most mornings (entered in kg, shown in ${unit}). Daily weight swings, so genki tracks the 7-day average.</p>
+    <div class="card weight-start">
+      <svg class="scale-face" viewBox="0 0 68 68" aria-hidden="true">
+        <rect x="3" y="3" width="62" height="62" rx="16" fill="var(--accent-soft)" stroke="none"/>
+        <path d="M13 22Q34 9 55 22L48 36Q34 29 20 36Z" fill="var(--surface)"/>
+        <path d="M34 16v4m-11-2 2 4m20-4-2 4m-9 10 5-9M21 48v6m26-6v6"/>
+      </svg>
+      <p><strong>Start your weight trend</strong></p>
+      <p class="muted small">Log in kg${unit === "lb" ? ", view in lb" : ""}. Your 7-day average smooths out daily changes.</p>
       <div class="foot-actions tight">
         <button type="button" class="btn" data-act="w-log">Log weight</button>
         <button type="button" class="btn ghost" data-act="w-import">Import CSV</button>
@@ -71,9 +76,9 @@ export async function weightCard(data = null) {
   const rate = fourWeekRatePct(list);
   const towardGoal = (d) => (goal !== null && s.start !== null ? Math.sign(d) === Math.sign(goal - s.start) : d < 0);
   const weekDiff = s.weekChange === null ? null : toView(s.weekChange, unit);
-  const rateText = rate ? `<span class="hint weight-rate">${rate.weeks}-wk pace ${signed(rate.pctPerWeek)}%&nbsp;BW/wk</span>` : "";
+  const rateText = rate ? `<span class="hint weight-rate">${rate.weeks}-week pace<strong>${signed(rate.pctPerWeek)}% / week</strong></span>` : "";
   const change = weekDiff === null
-    ? `<span class="hint">Change shows after two weeks</span>`
+    ? `<span class="hint">No prior week to compare</span>`
     : `<span class="sum-left${Math.abs(s.weekChange) >= 0.05 && towardGoal(s.weekChange) ? " good-text" : ""}">${signed(weekDiff)} ${unit}</span><span class="hint"> vs last week</span>${rateText}`;
 
   let progress = `<p class="hint">Set a goal weight in <button type="button" class="link-btn inline" data-act="n-profile">Profile &amp; targets</button> to track progress.</p>`;
@@ -94,8 +99,8 @@ export async function weightCard(data = null) {
     </div>
   </div>
   <div class="card weight">
-    <div class="sum-row">
-      <div><span class="stat-label">7-day average</span><span class="sum-big">${dec1(toView(s.avg, unit))}</span><span class="muted"> ${unit}</span><span class="hint"> · ${otherVal(s.avg, unit)}</span></div>
+    <div class="sum-row weight-readout">
+      <div><span class="stat-label">7-day average</span><span class="sum-big">${dec1(toView(s.avg, unit))}</span><span class="weight-unit"> ${unit}</span><span class="hint">${otherVal(s.avg, unit)}</span></div>
       <div class="right">${change}</div>
     </div>
     ${progress}
@@ -103,7 +108,7 @@ export async function weightCard(data = null) {
     <div class="range" role="group" aria-label="Chart range">
       ${RANGES.map((r) => `<button type="button" data-act="w-range" data-range="${r.id}" aria-pressed="${r.id === range}">${r.label}</button>`).join("")}
     </div>
-    <p class="hint">Last weigh-in ${viewVal(s.latest.kg, unit)} (${otherVal(s.latest.kg, unit)}), ${esc(relDay(s.latest.date))}. Logged in kg.</p>
+    <p class="hint weight-latest">Last weigh-in · ${esc(relDay(s.latest.date))}<strong>${viewVal(s.latest.kg, unit)} <span>(${otherVal(s.latest.kg, unit)})</span></strong></p>
     <div class="foot-actions tight">
       <button type="button" class="btn" data-act="w-log">Log weight</button>
       <button type="button" class="btn ghost" data-act="w-history">History</button>
@@ -113,7 +118,7 @@ export async function weightCard(data = null) {
 
 // ---------- chart ----------
 
-const W = 340, H = 170, PAD = { l: 38, r: 10, t: 10, b: 22 };
+const W = 340, H = 170, PAD = { l: 39, r: 10, t: 13, b: 24 };
 
 function chart(list, profile, unit = "lb") {
   const points = trend(list);
@@ -144,19 +149,29 @@ function chart(list, profile, unit = "lb") {
 
   const grid = axis.ticks.map((t) => `<line class="grid" x1="${PAD.l}" x2="${W - PAD.r}" y1="${f(y(t))}" y2="${f(y(t))}"/><text class="tick" x="${PAD.l - 6}" y="${f(y(t) + 4)}" text-anchor="end">${dec1(t)}</text>`).join("");
   const xLabels = [from, to].map((d, i) => `<text class="tick" x="${f(i ? W - PAD.r : PAD.l)}" y="${H - 6}" text-anchor="${i ? "end" : "start"}">${esc(fmtDay(d))}</text>`).join("");
-  const goalLine = goal !== null && goal >= axis.min && goal <= axis.max
-    ? `<line class="goal-line" x1="${PAD.l}" x2="${W - PAD.r}" y1="${f(y(goal))}" y2="${f(y(goal))}"/><text class="tick goal-label" x="${PAD.l + 4}" y="${f(y(goal) - 5)}" text-anchor="start">Goal ${dec1(goal)}</text>` : "";
+  const goalLine = goal !== null
+    ? `<line class="goal-line" x1="${PAD.l}" x2="${W - PAD.r}" y1="${f(y(goal))}" y2="${f(y(goal))}"/>` : "";
   const planLine = plan ? `<line class="plan-line" x1="${f(x(plan.a.date))}" y1="${f(y(plan.a.v))}" x2="${f(x(plan.b.date))}" y2="${f(y(plan.b.v))}"/>` : "";
-  const dots = shown.map((p) => `<circle class="dot-kg" cx="${f(x(p.date))}" cy="${f(y(p.v))}" r="3"/>`).join("");
-  const avgPath = shown.length > 1 ? `<polyline class="avg-line" points="${shown.map((p) => `${f(x(p.date))},${f(y(p.avg))}`).join(" ")}"/>` : "";
-  const label = `Weight from ${fmtDay(from)} to ${fmtDay(to)}: ${shown.length} weigh-ins, 7-day average now ${viewVal(s.avg, unit)}${goalKg !== null ? `, goal ${viewVal(goalKg, unit)}` : ""}.`;
+  const dots = shown.map((p) => `<circle class="dot-kg" cx="${f(x(p.date))}" cy="${f(y(p.v))}" r="${shown.length > 45 ? 1.6 : 2.6}"/>`).join("");
+  const line = shown.map((p) => `${f(x(p.date))},${f(y(p.avg))}`).join(" ");
+  const endX = f(x(last)), endY = f(y(toView(s.avg, unit)));
+  const fill = shown.length > 1 ? `<polygon class="avg-area" fill="url(#w-shade)" stroke="none" points="${line} ${endX},${H - PAD.b} ${f(x(shown[0].date))},${H - PAD.b}"/>` : "";
+  const avgPath = shown.length > 1 ? `<polyline class="avg-line" points="${line}"/>` : "";
+  const label = `Weight from ${fmtDay(from)} to ${fmtDay(to)}: ${shown.length} weigh-in${shown.length === 1 ? "" : "s"}, 7-day average now ${viewVal(s.avg, unit)}${goalKg !== null ? `, goal ${viewVal(goalKg, unit)}` : ""}.`;
   return `<figure class="chart">
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">
-      <defs><clipPath id="w-plot"><rect x="${PAD.l}" y="${PAD.t}" width="${W - PAD.l - PAD.r}" height="${H - PAD.t - PAD.b}"/></clipPath></defs>
+      <defs>
+        <clipPath id="w-plot"><rect x="${PAD.l}" y="${PAD.t}" width="${W - PAD.l - PAD.r}" height="${H - PAD.t - PAD.b}"/></clipPath>
+        <linearGradient id="w-shade" x1="0" x2="0" y1="0" y2="1">
+          <stop stop-color="var(--accent)" stop-opacity=".2"/><stop offset="1" stop-color="var(--accent)" stop-opacity=".01"/>
+        </linearGradient>
+      </defs>
       ${grid}${xLabels}
-      <g clip-path="url(#w-plot)">${planLine}${goalLine}${dots}${avgPath}</g>
+      <g clip-path="url(#w-plot)">${fill}${planLine}${goalLine}</g>
+      ${dots}${avgPath}
+      <circle class="avg-end" cx="${endX}" cy="${endY}" r="4"/>
     </svg>
-    <figcaption class="legend"><span class="key avg">7-day average (${unit})</span><span class="key kg">Weigh-ins</span>${plan ? `<span class="key plan">Plan to goal</span>` : ""}</figcaption>
+    <figcaption class="legend"><span class="key avg">7-day average (${unit})</span><span class="key kg">Weigh-ins</span>${goal !== null ? `<span class="key goal">Goal ${dec1(goal)}</span>` : ""}${plan ? `<span class="key plan">Plan</span>` : ""}</figcaption>
   </figure>`;
 }
 

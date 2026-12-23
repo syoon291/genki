@@ -7,6 +7,8 @@ status: current
 
 # Progress
 
+The calorie chart labels weekdays with abbreviated names. A week without food entries explains how to start and links to Nutrition; it never creates sample calories. On narrow screens the mode buttons wrap into two rows.
+
 The Progress tab (the fourth tab, `#progress`) shows one week of the food log and the weigh-ins, and the body scans. Apart from the body scans' sheets ([weight.md](weight.md#body-scans)) it only reads. The chosen view, week and "foods highest in" macro live in memory and reset on reload.
 
 | File | Role |

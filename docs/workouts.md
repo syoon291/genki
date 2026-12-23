@@ -9,6 +9,8 @@ status: current
 
 # Workouts
 
+On a day with no logged or pending exercises, the illustrated start card explains the 3x10 shortcut. Add exercise opens the same picker used by a populated log. No plan or account is needed.
+
 The Workouts tab is a free-form day log, laid out like the food log: open it and log what you did today (owner decision 2026-12-01: "just a free form typa thing like logging food", plans kept but not pushed). Behind three quiet rows at the bottom of the tab are **Progress & records**, **Units, export & import** and **Plans & programs**: the planner ported from Liftlog, the workout planner on the owner's website (`syoon291.github.io/workout/`). Liftlog itself is unchanged and keeps working; genki can bring its data over (below). Each of those views has a "Workout log" back link; the Workouts tab button and a reload return to the log. Plans & programs is also linked from the Data & backup sheet ("Workout plans & programs").
 
 | File | Role |

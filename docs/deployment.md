@@ -19,6 +19,8 @@ A merge to `main` is the release: the deploy job publishes that artifact and the
 
 ## How updates reach the phone
 
+The training-log refresh uses the `genki-v14` shell so the new chart markup and its styles update together. The interface illustrations are inline SVG; there are no additional files to stage.
+
 The service worker (`sw.js`) caches the app shell on install and then serves every same-origin GET **network first** (revalidating past Pages' 10-minute HTTP cache), refreshing the cache from each response and falling back to a cached response when offline or after a 2.5-second network delay. So:
 
 - Food tables are loaded on demand, not with the shell. After the cache changes, open Add food online to refill the search cache before testing offline. The new label shortcut uses the existing Quick add form and needs no new shell file.

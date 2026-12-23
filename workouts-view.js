@@ -150,8 +150,18 @@ function viewLog() {
     ${summary}
     ${order.map((id) => logCard(id, sets)).join("")}
     ${others.map(otherCard).join("")}
-    <button type="button" class="add-btn lift-add-ex" data-act="lift-pick">+ Add exercise</button>
-    ${!allSets.length && !order.length ? `<p class="hint lift-empty">${day === today ? "Nothing logged today yet." : "Nothing logged on this day."} Add an exercise, then its sets: reps, and the weight if there is one.</p>` : ""}
+    ${!allSets.length && !order.length ? `<section class="card lift-empty">
+      <svg viewBox="0 0 108 54" aria-hidden="true">
+        <path d="M5 27h98" stroke-width="5"/>
+        <g fill="var(--surface)" stroke-width="2.5">
+          <rect x="12" y="12" width="11" height="30" rx="4"/><rect x="85" y="12" width="11" height="30" rx="4"/>
+          <rect x="23" y="6" width="14" height="42" rx="5" fill="var(--accent-soft)"/><rect x="71" y="6" width="14" height="42" rx="5" fill="var(--accent-soft)"/>
+        </g>
+      </svg>
+      <h3>${day === today ? "Start today’s workout" : "No sets logged"}</h3>
+      <p class="small muted">Choose an exercise, then enter your reps and weight. For three sets of ten, type <strong>3x10</strong>.</p>
+      <button type="button" class="btn" data-act="lift-pick">+ Add exercise</button>
+    </section>` : `<button type="button" class="add-btn lift-add-ex" data-act="lift-pick">+ Add exercise</button>`}
     ${earlier.length ? `<h3>Earlier</h3>
     <ul class="entries lift-days">${earlier.slice(0, earlierShown).map((d) => `<li><button type="button" class="entry" data-act="lift-day" data-day="${esc(d.key)}">
       <span class="entry-name"><strong>${esc(dayTitle(d.key))}</strong><span class="hint">${esc(L.daySummary(d, S.names))}</span></span>
