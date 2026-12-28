@@ -19,14 +19,13 @@ A merge to `main` is the release: the deploy job publishes that artifact and the
 
 ## How updates reach the phone
 
-The training-log refresh uses the `genki-v14` shell so the new chart markup and its styles update together. The interface illustrations are inline SVG; there are no additional files to stage.
+The service worker (`sw.js`) caches the app shell in `genki-v15` on install. Other Pages apps share the origin's cache storage. Genki reads and writes only its current cache. On activation it removes only earlier numbered Genki caches, leaving newer versions, similar names and other apps' caches intact.
 
-The service worker (`sw.js`) caches the app shell on install and then serves every same-origin GET **network first** (revalidating past Pages' 10-minute HTTP cache), refreshing the cache from each response and falling back to a cached response when offline or after a 2.5-second network delay. So:
+The worker handles GET requests under its registration scope **network first**. It revalidates past Pages' HTTP cache and saves responses with status 200. Sibling sites, sync requests and barcode lookups bypass the worker.
 
-- Food tables are loaded on demand, not with the shell. After the cache changes, open Add food online to refill the search cache before testing offline. The new label shortcut uses the existing Quick add form and needs no new shell file.
-- An installed app picks up new code the next time it opens online; no cache-name bump is needed for ordinary changes.
-- Only this site's files go through the service worker: sync's calls to `api.github.com` and barcode lookups on Open Food Facts always go to the network (and fail offline, which the Sync section and the scan's save step report).
-- Offline, it serves the last cached copy; an uncached page navigation falls back to `index.html`, any other uncached file fails as a network error.
-- Changing the cache name (`CACHE` in `sw.js`) makes the next activation delete every older cache. Do that only when old cached files must be dropped, for example after removing or renaming a shell file.
+- After 2.5 seconds it serves a cached copy if available. Otherwise it keeps waiting for the network. A late response can still refresh the cache.
+- Offline, an uncached navigation falls back to the current shell's `index.html`. If that is missing, or another file has no cached copy, the request fails with a network error.
+- Food tables load on demand. After a cache change, reload the app online to clear any tables held in memory, then open **Add food** and let both tables finish loading before going offline.
+- The installed app picks up ordinary updates when it opens online. Increase the cache version in `sw.js` when old files must be dropped, for example after removing or renaming a shell file.
 
 User data is in each device's IndexedDB and is untouched by deploys. A store change ships with an upgrade step (see [data-flow.md](data-flow.md#store)), which runs the first time the new code opens.

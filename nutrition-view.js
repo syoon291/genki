@@ -139,7 +139,7 @@ export async function nutritionView() {
         <button type="button" class="meal-add" data-act="n-add" data-meal="${m.id}" aria-label="Add to ${m.label.toLowerCase()}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add</button>
       </div>
       ${rows ? `<ul class="entries">${rows}</ul>` : ""}
-      ${g.entries.length ? `<button type="button" class="link-btn meal-save" data-act="n-savemeal" data-meal="${m.id}" aria-label="Save ${m.label.toLowerCase()} as a meal">Save as meal</button>` : ""}
+      ${g.entries.length ? `<button type="button" class="link-btn meal-save" data-act="n-savemeal" data-meal="${m.id}" aria-label="Save as meal (${m.label})">Save as meal</button>` : ""}
     </section>`;
   }).join("");
 
