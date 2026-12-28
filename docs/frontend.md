@@ -8,19 +8,19 @@ status: current
 
 # Frontend
 
-`app.js` is the shell: it routes tabs and renders each into the one `<main id="view">` element of `index.html`, re-reading current state from IndexedDB each time (rendering is async; a newer render wins over a slower one). When a tab's view throws, the view shows a card naming the screen that could not load, the error text and a Try again button (`render-retry`) that renders it again. Feature views live in their own modules (`nutrition-view.js`, see [nutrition.md](nutrition.md); `weight-view.js`, see [weight.md](weight.md); `workouts-view.js`, see [workouts.md](workouts.md)); `app.js` forwards taps on any `[data-act]` element in the view to them (acts starting `lift-` go to the workouts view, `w-` to the weight view, `p-` to the progress view, `bs-` to the body scans (`scans-view.js`), `t-` to the day trackers view, `c-` to the coach cards, the rest to nutrition), and every input and change event in the view to the workouts view (set rows and its selects), and the submit of the day log's entry rows (`[data-lift-form]`) to the workouts view too. Tapping the Workouts tab button returns that tab to its day log. `ui.js` holds shared helpers: `esc()`, number formats, ids, and the general bottom sheet. `contrast.js` holds the High contrast setting shown in the Data & backup sheet: it sets `data-contrast="more"` on `<html>` on start and whenever the choice or the system's `prefers-contrast` changes (tokens: [design-system.md](design-system.md)).
+`app.js` is the shell: it routes tabs and renders each into the one `<main id="view">` element of `index.html`, re-reading current state from IndexedDB each time (rendering is async; a newer render wins over a slower one). When a tab's view throws, the view shows a card naming the screen that could not load, the error text and a Try again button (`render-retry`) that renders it again. Feature views live in their own modules (`nutrition-view.js`, see [nutrition.md](nutrition.md); `weight-view.js`, see [weight.md](weight.md); `workouts-view.js`, see [workouts.md](workouts.md)); `app.js` forwards taps on any `[data-act]` element in the view to them (acts starting `lift-` go to the workouts view, `w-` to the weight view, `p-` to the progress view, `bs-` to the body scans (`scans-view.js`), `t-` to the day trackers view, `note-` to the Field Guide, the rest to nutrition), and input to the Field Guide search or workout controls, and the submit of the day log's entry rows (`[data-lift-form]`) to the workouts view too. Tapping the Workouts tab button returns that tab to its day log. `ui.js` holds shared helpers: `esc()`, number formats, ids, and the general bottom sheet. `contrast.js` holds the High contrast setting shown in the Data & backup sheet: it sets `data-contrast="more"` on `<html>` on start and whenever the choice or the system's `prefers-contrast` changes (tokens: [design-system.md](design-system.md)).
 
 ## Tabs
 
-The bottom bar has four tabs. The current tab lives in the URL hash (`#today`, `#nutrition`, `#workouts`, `#progress`; anything else shows Today), so a reload or a link lands on the same tab. Changing tabs moves focus to the view, marks the tab button with `aria-current="page"` and sets the page title (for example "Nutrition · genki").
+The bottom bar has four tabs. The current tab lives in the URL hash (`#today`, `#nutrition`, `#workouts`, `#progress`). The header book opens the searchable Field Guide (`#notes`). Any other hash shows Today, so a reload or a link lands on the same tab. Changing tabs moves focus to the view, marks the tab button with `aria-current="page"` and sets the page title (for example "Nutrition · genki").
 
 Focus survives a re-render: a view replaces its HTML on every change, so `render()` re-focuses the control that had focus (found by its `data-*` attributes, `focusKey()` in `ui.js`), and when a sheet closes after its opener was re-rendered away, focus goes to the same control in the new view (or the view itself). `html` has scroll padding for the sticky header and the tab bar, so a focused control is never hidden under them.
 
 | Tab | What it shows now |
 |-----|-------------------|
-| Today | Greeting by time of day, the date, a dismissible "Sync failed" notice when the last automatic sync failed (see [sync.md](sync.md)), Calories and Protein tiles plus smaller Carbs and Fat tiles (left of today's targets, see [nutrition.md](nutrition.md#today-tab)), a "Log food" button, the two Coach cards (see [coach.md](coach.md)), the Fasting card and the Water and Exercise cards (see [trackers.md](trackers.md)), the weight card (7-day average, progress to goal, chart; see [weight.md](weight.md)), and a Workouts card (today's log in one line with "Log a workout", a small link to the plan's next day when there is a plan, or the plan session in progress with Continue; see [workouts.md](workouts.md#train)) |
+| Today | Account and sync notices when needed, daily Field Guide tip, [weight](weight.md), [exercise](trackers.md), [workouts](workouts.md), then the [Macros card](nutrition.md#today-tab) with Log food |
 | Nutrition | The day's food log against the targets, with the profile, add-food, my-foods and weekly history sheets. See [nutrition.md](nutrition.md) |
-| Workouts | The day log, like Nutrition's: a day at a time, a card per exercise with its sets, + Add exercise, earlier days in one line each; quiet rows at the bottom for Progress & records, Units, export & import, and Plans & programs (ported from Liftlog). See [workouts.md](workouts.md) |
+| Workouts | The day log, like Nutrition's: a day at a time, a card per exercise with its sets, + Add exercise, earlier days in one line each; quiet rows at the bottom for Progress & records, Export & import, and Plans & programs (ported from Liftlog). See [workouts.md](workouts.md) |
 | Progress | One week at a time: Overview, Calories, Macros, Nutrients and Weight views, foods highest in a macro, and Export week (CSV). See [progress.md](progress.md) |
 
 If IndexedDB cannot be opened (private browsing in some browsers, storage blocked), every tab shows a "Storage is unavailable" banner and nothing is saved.
@@ -31,14 +31,14 @@ A view's re-render replaces its HTML, so a change in the view would go unspoken.
 
 | When | What is read (builder) |
 |------|------------------------|
-| Food added (search, recently logged, quick add, a my meal, a coach meal idea, repeat the day before; "on 3 days" when several), an entry saved or removed | What happened, then the day's calories and protein against the targets (`dayTotalsMessage` in `nutrition.js`) |
+| Food added (search, recently logged, quick add, a saved meal, repeat the day before; "on 3 days" when several), an entry saved or removed | What happened, then the day's calories and protein against the targets (`dayTotalsMessage` in `nutrition.js`) |
 | Weigh-in saved or deleted | What happened, then the 7-day average (`weighInMessage` in `weight.js`) |
-| Water added or removed; a fast started, ended, changed or deleted; exercise saved or cleared | The glasses against the goal; the fast's length against its goal; the day's exercise and net calories (`waterMessage`, `fastMessage`, `exerciseMessage` in `trackers.js`) |
+| Exercise saved or cleared | The day’s exercise and net calories (`exerciseMessage` in `trackers.js`) |
 | Moved to another week on the Progress tab | The week and its average calories (`weekMessage` in `progress.js`) |
 | A set ticked done or undone; a session finished | The exercise, set number, weight × reps and rest; or the session's sets and new PRs (`setMessage`, `sessionSavedMessage` in `workouts.js`) |
 | Sets added to the workout day log (Add, "3x10", Add set); a set or exercise changed or removed | The exercise, sets added, weight × reps and the day's set count (`logAddedMessage` in `workouts.js`); or what was changed |
 
-`offerUndo(text, undo, ms = 8000)` in `ui.js` shows one fixed bar (`#undo-bar`, created on first use, above the tab bar) with the text and an Undo button, and announces the text through the same live region. It is offered after removing a food entry and "Remove last set" in a plan session.
+`offerUndo(text, undo, ms = 8000)` in `ui.js` shows one fixed bar (`#undo-bar`, created on first use, above the tab bar) with the text and an Undo button, and announces the text through the same live region. It is offered after removing a food entry or deleting a set in the day log or a plan session.
 
 Saving a my meal says its name and how many foods it holds. Status lines inside sheets (`role="status"`) already speak their own messages (import results, form problems), so they are not repeated here.
 
@@ -63,4 +63,4 @@ Tapping the backdrop or the close button closes the sheet. Messages appear in a 
 ## Conventions
 
 - Views are template strings; any stored or user-provided text goes through `esc()` before it reaches `innerHTML`.
-- No URL routes beyond the tab hash; there is one HTML page.
+- Views use hash routes; there is one HTML page.

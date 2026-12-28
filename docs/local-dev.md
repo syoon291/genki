@@ -30,6 +30,8 @@ To try it on a phone, serve on your machine and open the machine's LAN address f
 
 ## Checking changes
 
+For browser checks, follow the manifest’s `notes` and the [current Today layout](frontend.md#tabs). Test [legacy tracker data](trackers.md#data) with a synthetic backup. Import it, change exercise on the same date, export again and compare the water count and fast records. The retired controls should stay absent.
+
 Two fast stacks, both in the manifest and both run by CI on every PR:
 
 - **unit**: Node's built-in test runner over `tests/*.test.mjs`. Code that can run without a browser (formats, calculations) goes in its own module so it can be tested here.

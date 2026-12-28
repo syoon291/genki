@@ -1,22 +1,22 @@
 # genki
 
-A personal nutrition and workout tracker for the phone, aimed at cutting weight while getting stronger. It runs in the browser as an installable web app at https://syoon291.github.io/genki/. This repo holds code only: personal data stays on the device.
+[genki](https://syoon291.github.io/genki/) is a phone-friendly web app for people tracking meals and strength training while working toward a weight goal. It saves your log on your device and works offline.
 
 ## What it does
 
-- Today at a glance: calories and protein left, today's workout log, fasting, water and exercise trackers, and coach cards (today against targets, a protein week, this week against last, a biggest win, meal ideas that fit), all computed on the device.
-- Nutrition: daily calorie, protein, carb and fat targets from your profile, and a food log by meal with servings, recents, my meals and recipes, quick add, built-in Japanese and US food tables, barcode scan and voice search. It imports MyFitnessPal exports.
-- Weight and progress: weigh-ins with a 7-day average, weekly body scans (InBody), a week overview, calorie, macro, nutrient and weight charts, and a week CSV export.
-- Workouts: a free-form day log like the food log: pick an exercise (your most used first, or name a new one) and log sets and reps (`3x10 @ 135` works), with each day on its own page. Plan templates, a rest timer, personal records and volume charts sit behind rows at the bottom (ported from Liftlog, whose data and your older workout history it can bring over).
-- Works offline, installs to the home screen, backs up to a JSON file you keep, and can sync devices through a private data repo with a device-only GitHub token, or, for invited people, through an account that signs in by emailed code.
-- Accessible by design: screen reader announcements and a High contrast setting.
+- Start Today with a Field Guide tip, then check your weight trend, exercise, workout and remaining calories and macros.
+- Log meals with Japanese and US food search, barcode scanning or saved recipes. If a search comes up empty, enter the label details without retyping the name or reselecting the meal.
+- Log sets and reps by day, with or without a training plan. Time rests, track personal records and review training volume.
+- Follow your seven-day weight average, record body scans and compare nutrition and weight across weeks. Export a week as CSV.
+- Back up your log to JSON or sync devices through a private GitHub repository or an invite-only account.
+- Use screen reader announcements and optional high contrast.
 
 ## Surfaces and stack
 
-- Web app (PWA): plain HTML, CSS and JavaScript, IndexedDB storage, a service worker for offline use, hosted on GitHub Pages.
+- Installable web app on GitHub Pages, built with HTML, CSS and JavaScript, with IndexedDB for storage and a service worker for offline use.
 
 ## Next
 
-- [Architecture](docs/architecture.md) - start here, it links every doc
+- [Architecture](docs/architecture.md) - start here
 - [Local development](docs/local-dev.md)
 - [Deployment](docs/deployment.md)

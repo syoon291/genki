@@ -1,8 +1,9 @@
 // Offline support: the app shell is cached on install (large food tables in
 // foods/ are runtime-cached on demand when first fetched), then every
-// same-origin GET is served network first (fresh code when online), falling
+// in-scope GET is served network first (fresh code when online), falling
 // back to cache when offline or after a short timeout ("lie-fi").
-const CACHE = "genki-v14";
+const CACHE_VERSION = 15;
+const CACHE = `genki-v${CACHE_VERSION}`;
 const NET_TIMEOUT_MS = 2500;
 const SHELL = ["./", "index.html", "styles.css", "app.js", "db.js", "backup.js", "sync.js", "sync-view.js", "merge.js", "ui.js", "contrast.js", "nutrition.js", "foods.js", "nutrition-view.js", "weight.js", "weight-view.js", "mfp.js", "workouts.js", "workouts-view.js", "progress.js", "progress-view.js", "trackers.js", "trackers-view.js", "notes.js", "notes-view.js", "barcode.js", "openfoodfacts.js", "scan-view.js", "scans.js", "scans-view.js", "account.js", "account-view.js", "account-config.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png"];
 
@@ -14,17 +15,29 @@ self.addEventListener("install", (e) => {
   );
 });
 
+// CacheStorage is shared with other Pages apps on this origin.
+function isOldGenkiCache(name) {
+  const match = /^genki-v([1-9]\d*)$/.exec(name);
+  return match && Number(match[1]) < CACHE_VERSION;
+}
+
 self.addEventListener("activate", (e) => {
   e.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter(isOldGenkiCache).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
   );
 });
 
 self.addEventListener("fetch", (e) => {
-  const url = new URL(e.request.url);
-  // Only this site's files: GitHub API calls (sync) and barcode lookups always go to the network.
-  if (e.request.method !== "GET" || url.origin !== location.origin) return;
-  const fromCache = () => caches.match(e.request, { ignoreSearch: true }).then((hit) => hit || (e.request.mode === "navigate" ? caches.match("index.html") : null));
+  // The registration scope includes the origin and the app's directory.
+  if (e.request.method !== "GET" || !e.request.url.startsWith(self.registration.scope)) return;
+  const fromCache = async () => {
+    const cache = await caches.open(CACHE);
+    const hit = await cache.match(e.request, { ignoreSearch: true });
+    if (!hit && e.request.mode === "navigate") return cache.match("index.html");
+    return hit;
+  };
   let putDone = Promise.resolve();
   // no-cache: revalidate with the server, so Pages' max-age never serves stale code.
   const net = fetch(e.request, { cache: "no-cache" }).then((res) => {

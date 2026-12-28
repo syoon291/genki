@@ -62,7 +62,7 @@ How they relate: `index.html` loads `styles.css` and `app.js` (an ES module), wh
 ├── workouts-view.js       Workouts tab, rest timer, Today card
 ├── progress.js            week totals, split, top foods, CSV (pure, tested)
 ├── progress-view.js       Progress tab
-├── trackers.js            fasting, water, exercise maths (pure, tested)
+├── trackers.js            exercise and legacy tracker maths (pure, tested)
 ├── trackers-view.js       Today exercise card
 ├── notes.js               Field Guide chapters and daily tips
 ├── notes-view.js          Today reminder and Field Guide
@@ -91,7 +91,7 @@ How they relate: `index.html` loads `styles.css` and `app.js` (an ES module), wh
 ## Tech Stack
 
 - Plain HTML, CSS and JavaScript (ES modules), no framework, no dependencies, no bundler.
-- IndexedDB for all user data; JSON export/import for backup; the GitHub Contents API for sync and Open Food Facts for barcode lookups (the only network calls besides this site; a lookup sends only the barcode).
+- IndexedDB for all user data; JSON export/import for backup; the GitHub Contents API or the account backend for sync and Open Food Facts for barcode lookups.
 - Service worker + web app manifest for offline use and "Add to Home Screen".
 - Node's built-in test runner for unit tests; GitHub Actions for CI; GitHub Pages for hosting.
 
@@ -104,10 +104,12 @@ How they relate: `index.html` loads `styles.css` and `app.js` (an ES module), wh
 | [Weight](weight.md) | Weigh-ins, the 7-day average, progress to goal, the chart, CSV import, body scans |
 | [Workouts](workouts.md) | The free-form day log, plans, set logging and rep notation, progression, PRs and charts, the Liftlog migration, the workout history import |
 | [Progress](progress.md) | The Progress tab: week views, foods highest in, the week CSV export |
+| [Coach history](coach.md) | Retired cards and existing food entries |
 | [Day trackers](trackers.md) | Exercise and net calories; legacy trackers |
 | [Data Flow](data-flow.md) | The IndexedDB store, upgrades, the backup file format, export and import, the device-only store |
 | [Sync](sync.md) | The token, sync now and the daily sync, restore, the Content Security Policy |
 | [Accounts](accounts.md) | Invite-only sign-in by emailed code, the account sync, linking a phone, delete my account, the config and its checks |
+| [Design contract](DESIGN.md) | Phone layout, contrast and motion guardrails |
 | [Design System](design-system.md) | Color tokens, type, components, voice of the copy |
 | [Local Development](local-dev.md) | Running it locally, tests, gotchas (exact commands: `.claude/test-manifest.json`) |
 | [Deployment](deployment.md) | CI, GitHub Pages, the service worker cache, release behavior |
