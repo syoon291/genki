@@ -377,7 +377,11 @@ export function fromLiftlog(raw) {
   if (!d || typeof d !== "object" || d.v !== 1 || !Array.isArray(d.sessions)) return null;
   const sessions = d.sessions.filter(validSession).map((s) => ({
     id: s.id, date: new Date(s.date).toISOString(), day: String(s.day ?? "Session"),
-    sets: s.sets.filter(validSet).map((x) => ({ exId: x.exId, w: Number.isFinite(+x.w) ? +x.w : 0, reps: Math.round(+x.reps), rir: Number.isFinite(parseInt(x.rir, 10)) ? parseInt(x.rir, 10) : null })),
+    // Liftlog v1 always persists kilograms. Its top-level unit is for display.
+    sets: s.sets.filter(validSet).map((x) => ({
+      exId: x.exId, w: storedPounds(+x.w, "kg"), reps: Math.round(+x.reps),
+      rir: Number.isFinite(parseInt(x.rir, 10)) ? parseInt(x.rir, 10) : null,
+    })),
     ...(Number.isFinite(+s.minutes) ? { minutes: +s.minutes } : {}),
     source: "liftlog",
   })).filter((s) => s.sets.length);
@@ -574,7 +578,20 @@ export function renamedText(exercises, names) {
   return `Renamed ${r.length === 1 ? "1 exercise" : `${r.length} exercises`}: ${shown}${r.length > 3 ? `; and ${r.length - 3} more` : ""}.`;
 }
 
-// File text -> { unit, exercises, sessions } or null when it is not a history file.
+function storedPounds(weight, unit) {
+  const pounds = toLb(weight, unit);
+  return Number.isFinite(pounds) && pounds > 0 ? +pounds.toFixed(2) : 0;
+}
+
+// Early v1 converters labelled files "lb" for display while writing kg.
+// Other v1 converters wrote lb. Do not guess based on the size of a weight.
+export function historyInPounds(sessions, storedUnit) {
+  if (!UNITS.includes(storedUnit)) throw new Error("Choose the weight unit used in the history file.");
+  if (storedUnit === "lb") return sessions;
+  return sessions.map(s => ({ ...s, sets: s.sets.map(x => ({ ...x, w: storedPounds(x.w, "kg") })) }));
+}
+
+// File text -> { unit, storedUnit, exercises, sessions } or null when it is not a history file.
 // A session's date becomes local noon that day, so it lands on the right day anywhere.
 export function fromHistoryFile(raw) {
   let d = raw;
@@ -604,7 +621,8 @@ export function fromHistoryFile(raw) {
     ids.add(s.id);
     sessions.push({ id: s.id, date: day.toISOString(), day: str(s.day, 80) || "Session", sets, ...(note ? { note } : {}), source: "history" });
   }
-  return { unit: UNITS.includes(d.unit) ? d.unit : "kg", exercises, sessions };
+  if ("storedUnit" in d && !UNITS.includes(d.storedUnit)) return null;
+  return { unit: UNITS.includes(d.unit) ? d.unit : "kg", storedUnit: d.storedUnit ?? null, exercises, sessions };
 }
 
 // ---------- owner exercise ids ----------
@@ -692,6 +710,50 @@ export function removeSetAt(sets, i) {
   const first = gone ? out.findIndex((y) => y.exId === gone.exId) : -1;
   if (first >= 0 && out[first].drop) { const { drop, ...rest } = out[first]; out[first] = rest; }
   return out;
+}
+
+// Undo a single set deletion without clobbering sets added or edited since.
+// If the day's sets still match `afterSets`, the exact pre-delete snapshot is
+// restored (reversing any drop-set promotion); otherwise the deleted set is
+// merged back into `curSets` cleanly.
+export function restoreRemovedSet(curSets, { prevSets, afterSets, removedSet, index }) {
+  if (JSON.stringify(curSets) === JSON.stringify(afterSets)) return prevSets.map((s) => ({ ...s }));
+  const out = curSets.map((s) => ({ ...s }));
+  const set = { ...removedSet };
+  let at = Math.max(0, Math.min(index, out.length));
+  if (!set.drop && Array.isArray(prevSets) && Array.isArray(afterSets)) {
+    const promotedAfterIdx = afterSets.findIndex((s) => s.exId === set.exId);
+    if (promotedAfterIdx >= 0) {
+      const origIdx = promotedAfterIdx >= index ? promotedAfterIdx + 1 : promotedAfterIdx;
+      if (prevSets[origIdx]?.drop && !afterSets[promotedAfterIdx]?.drop) {
+        const curFirstIdx = out.findIndex((s) => s.exId === set.exId);
+        if (
+          curFirstIdx >= 0 &&
+          !out[curFirstIdx].drop &&
+          JSON.stringify(out[curFirstIdx]) === JSON.stringify(afterSets[promotedAfterIdx])
+        ) {
+          at = Math.min(at, curFirstIdx);
+          out[curFirstIdx] = { ...out[curFirstIdx], drop: true };
+        }
+      }
+    }
+  }
+  if (set.drop) {
+    const hasEarlier = out.slice(0, at).some((s) => s.exId === set.exId);
+    if (!hasEarlier) {
+      let last = -1;
+      for (let j = out.length - 1; j >= 0; j--) if (out[j].exId === set.exId) { last = j; break; }
+      if (last >= 0) at = last + 1;
+      else delete set.drop;
+    }
+  }
+  return [...out.slice(0, at), set, ...out.slice(at)];
+}
+
+// Undo removing an exercise's sets from a day without clobbering concurrent edits.
+export function restoreRemovedExercise(curSets, { prevSets, afterSets, removedSets }) {
+  if (JSON.stringify(curSets) === JSON.stringify(afterSets)) return prevSets.map((s) => ({ ...s }));
+  return [...curSets.map((s) => ({ ...s })), ...removedSets.map((s) => ({ ...s }))];
 }
 
 // A day's sets with `added` placed as drop sets of set `i`: after it and any drop

@@ -24,9 +24,9 @@ function targetsFor(profile) {
   return targets(profile);
 }
 
-// Announce a change to the shown day's log, with the day's totals after it.
-async function announceDay(action) {
-  const [profile, entries] = await Promise.all([loadProfile(), db.getByIndex("entries", "date", day)]);
+// Announce a change to a day's log, with that day's totals after it.
+async function announceDay(action, d = day) {
+  const [profile, entries] = await Promise.all([loadProfile(), db.getByIndex("entries", "date", d)]);
   announce(dayTotalsMessage(action, sumEntries(entries), targetsFor(profile)));
 }
 
@@ -482,7 +482,7 @@ function foodFlow(ctx, swap) {
     } else {
       let lists = [ctx.myFoods];
       try { lists = [ctx.myFoods, ...(await loadTables())]; }
-      catch (e) { html += `<p class="hint bad-text">Only your foods are searched: ${esc(e.message)}.</p>`; }
+      catch { html += `<p class="hint bad-text" role="status">Searching your saved foods only. Reconnect and search again to download the food lists.</p>`; }
       if (ctx.query.trim() !== q) return; // a newer search is on its way
       const meals = log ? searchFoods(q, [ctx.myMeals.map((m) => ({ id: m.id, name: m.name, source: "my" }))], 10).map((h) => ctx.myMeals.find((m) => m.id === h.id)) : [];
       const list = searchFoods(q, lists, 40, ctx.logged);
@@ -979,8 +979,8 @@ function pickMyFoodsFile() {
 async function importMyFoods(text) {
   const parsed = parseMyFoodsFile(text);
   if (!parsed.ok) { await openMyFoods(parsed.error, "bad"); return; }
-  const [foods, meals] = await Promise.all([db.getAll("myFoods"), db.getAll("myMeals")]);
-  const plan = planMyFoodsImport(parsed, foods, meals, { ids: newId });
+  const local = await db.readBatch(["myFoods", "myMeals"]);
+  const plan = planMyFoodsImport(parsed, local.myFoods, local.myMeals, { ids: newId });
   const c = plan.counts;
   const few = (list) => `${list.slice(0, 3).join("; ")}${list.length > 3 ? "; …" : ""}`;
   const lines = [
@@ -990,11 +990,7 @@ async function importMyFoods(text) {
   ].filter(Boolean);
   if (!plan.foods.length && !plan.meals.length) { await openMyFoods(`Nothing to import. ${few(plan.skipped)}.`, "bad"); return; }
   if (!confirm(lines.join("\n\n"))) { await openMyFoods("Import cancelled. Nothing changed."); return; }
-  if (plan.foods.length) await db.putMany("myFoods", plan.foods);
-  if (plan.meals.length) {
-    try { await db.putMany("myMeals", plan.meals); }
-    catch (err) { await openMyFoods(`My foods were imported, but my meals failed: ${err.message}. Import the file again to add them.`, "bad"); return; }
-  }
+  await db.putBatch({ myFoods: plan.foods, myMeals: plan.meals }, local);
   await openMyFoods(`Imported ${plural(plan.foods.length, "food")} and ${plural(plan.meals.length, "meal")}${plan.skipped.length ? `, left out ${plan.skipped.length}` : ""}.`);
 }
 
@@ -1236,7 +1232,8 @@ async function importWeeks(text) {
   const skipNote = skipped.map((s) => `line ${s.line}: ${s.reason}`);
   const few = (list) => `${list.slice(0, 3).join("; ")}${list.length > 3 ? "; …" : ""}`;
   if (!rows.length) { await openWeeks(`No weeks found in that file.${skipNote.length ? ` Skipped ${few(skipNote)}.` : ""}`, "bad"); return; }
-  const have = new Set((await db.getAll("nutritionWeeks")).map((w) => w.weekStart));
+  const nutritionWeeks = await db.getAll("nutritionWeeks");
+  const have = new Set(nutritionWeeks.map(w => w.weekStart));
   const replacing = rows.filter((r) => have.has(r.weekStart)).length;
   const lines = [
     `Add ${rows.length} ${rows.length === 1 ? "week" : "weeks"} of nutrition history, ${rows[0].weekStart} to ${rows[rows.length - 1].weekEnd}?`,
@@ -1245,7 +1242,7 @@ async function importWeeks(text) {
   ].filter(Boolean);
   if (!confirm(lines.join("\n\n"))) { await openWeeks("Import cancelled. Nothing changed."); return; }
   const at = new Date().toISOString();
-  await db.putMany("nutritionWeeks", rows.map((r) => ({ ...r, source: "csv", at })));
+  await db.putBatch({ nutritionWeeks: rows.map(r => ({ ...r, source: "csv", at })) }, { nutritionWeeks });
   await openWeeks(`Imported ${rows.length} ${rows.length === 1 ? "week" : "weeks"}${skipNote.length ? `, skipped ${skipNote.length} ${skipNote.length === 1 ? "line" : "lines"}` : ""}.`, "good");
 }
 
@@ -1276,17 +1273,21 @@ async function openEntry(id) {
     },
     click: async (act) => {
       if (act === "delete") {
-        await db.del("entries", e.id);
+        await db.changeRecord("entries", e, null);
         closePanel();
         rerender();
-        offerUndo(`Removed ${e.name}.`, async () => { await db.put("entries", e); rerender(); await announceDay(`Put back ${e.name}.`); });
+        offerUndo(`Removed ${e.name}.`, async () => {
+          await db.changeRecord("entries", null, e);
+          rerender();
+          await announceDay(`Put back ${e.name}.`, e.date);
+        });
       }
     },
     submit: async (form) => {
       const fd = new FormData(form);
       const amount = Number(fd.get("amount"));
       if (!(amount > 0 && amount < 100000)) { panelEl().querySelector("#entry-msg").textContent = "Enter an amount above zero."; return; }
-      await db.put("entries", { ...e, amount, meal: String(fd.get("meal")) });
+      await db.changeRecord("entries", e, { ...e, amount, meal: String(fd.get("meal")) });
       closePanel();
       rerender();
       await announceDay(`Saved ${e.name}.`);

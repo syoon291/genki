@@ -30,14 +30,15 @@ for (const f of shell) if (!existsSync(f)) fail(`sw.js precaches ${f}, which doe
 for (const m of MODULES) for (const [, f] of readFileSync(m, "utf8").matchAll(/from "\.\/([^"]+)"/g)) if (!shell.includes(f)) fail(`${m} imports ${f}, but sw.js does not precache it`);
 
 // Every data file the app fetches must exist, be a valid food table, and be
-// runtime-cached on demand (not eagerly precached in SHELL).
+// listed in the optional install batch, separate from the required shell.
+const optional = JSON.parse(readFileSync("sw.js", "utf8").match(/const FOOD_TABLES = (\[[^\]]*\])/)?.[1] ?? "[]");
 const dataFiles = [];
 for (const m of MODULES) for (const [, f] of readFileSync(m, "utf8").matchAll(/fetch\(`(foods\/[^`]+)`/g)) {
   for (const src of ["jp", "us"]) {
     const file = f.replace("${src}", src);
     dataFiles.push(file);
     if (!existsSync(file)) fail(`${m} fetches ${file}, which does not exist`);
-    if (shell.includes(file)) fail(`sw.js eagerly precaches ${file}; food tables are runtime-cached on demand`);
+    if (shell.includes(file) || !optional.includes(file)) fail(`${file} belongs in FOOD_TABLES only`);
     let t;
     try { t = JSON.parse(readFileSync(file, "utf8")); } catch (e) { fail(`${file} is not valid JSON: ${e.message}`); }
     if (!t.meta?.source || !Array.isArray(t.foods) || t.foods.length < 100) fail(`${file} is not a food table`);

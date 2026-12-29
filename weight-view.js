@@ -5,7 +5,7 @@
 import * as db from "./db.js";
 import { dayKey, shiftDay, kgToLb } from "./nutrition.js";
 import { summary, fourWeekRatePct, trend, sortWeighIns, averageEnding, weightAxis, daysBetween, weightProblem, validDate, parseWeighInCsv, round1, weighInMessage } from "./weight.js";
-import { esc, dec1, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn, backBtn } from "./ui.js";
+import { esc, dec1, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn, backBtn, offerUndo } from "./ui.js";
 
 let rerender = () => {};
 export function setWeightRerender(fn) { rerender = fn; }
@@ -39,13 +39,27 @@ function relDay(key) {
   return fmtDay(key);
 }
 
-export async function syncProfileWeight() {
-  const profile = await db.getMeta("profile", null);
-  if (!profile) return;
-  const s = summary(await db.getAll("weighIns"));
-  if (s.avg === null) return;
-  const kg = round1(s.avg);
-  if (kg !== profile.weightKg) await db.setMeta("profile", { ...profile, weightKg: kg, updatedAt: new Date().toISOString() });
+function profileChanges(meta, weighIns) {
+  const profile = meta.find(r => r.key === "profile")?.value;
+  if (!profile || !weighIns.length) return [];
+  const { avg } = summary(weighIns);
+  if (avg === null) return [];
+  const kg = round1(avg);
+  if (kg === profile.weightKg) return [];
+  return [{ key: "profile", value: { ...profile, weightKg: kg, updatedAt: new Date().toISOString() } }];
+}
+
+async function syncProfileWeight() {
+  const local = await db.readBatch(["meta", "weighIns"]);
+  await db.putBatch({ meta: profileChanges(local.meta, local.weighIns) }, local);
+}
+
+// Include the derived profile weight in the same transaction as either CSV
+// import. A replacement date contributes once to the seven-day average.
+export function weightImportRows(local, weighIns) {
+  if (!weighIns.length) return {};
+  const byDate = new Map([...local.weighIns, ...weighIns].map(w => [w.date, w]));
+  return { weighIns, meta: profileChanges(local.meta, [...byDate.values()]) };
 }
 
 // ---------- the card ----------
@@ -206,12 +220,19 @@ async function openLog(date = dayKey(), { fromHistory = false } = {}) {
     click: async (act) => {
       if (act === "back") await openHistory();
       if (act === "delete" && existing) {
-        if (!confirm(`Delete the weigh-in on ${fmtDay(existing.date, { weekday: "short", month: "short", day: "numeric" })} (${dec1(existing.kg)} kg)? This cannot be undone.`)) return;
-        await db.del("weighIns", existing.date);
+        if (!confirm(`Delete the weigh-in on ${fmtDay(existing.date, { weekday: "short", month: "short", day: "numeric" })} (${dec1(existing.kg)} kg)?`)) return;
+        await db.changeRecord("weighIns", existing, null);
         await syncProfileWeight();
         rerender();
         if (fromHistory) await openHistory(); else closePanel();
-        announce(weighInMessage(`Weigh-in on ${fmtDay(existing.date)} deleted.`, summary(await db.getAll("weighIns")).avg));
+        offerUndo(`Deleted weigh-in on ${fmtDay(existing.date)}.`, async () => {
+          await db.changeRecord("weighIns", null, existing);
+          await syncProfileWeight();
+          rerender();
+          const dlg = document.querySelector("#panel-dialog");
+          if (dlg?.open && dlg.querySelector("#panel-title")?.textContent === "Weigh-ins") await openHistory();
+          announce(weighInMessage(`Restored weigh-in on ${fmtDay(existing.date)}.`, summary(await db.getAll("weighIns")).avg));
+        });
       }
     },
     input: (e) => {
@@ -229,9 +250,7 @@ async function openLog(date = dayKey(), { fromHistory = false } = {}) {
       if (!validDate(d) || d > today) { msg.textContent = "Pick a day up to today."; return; }
       const problem = weightProblem(kg);
       if (problem) { msg.textContent = problem; return; }
-      // Moving a weigh-in to another day: drop the old day's record.
-      if (existing && d !== existing.date) await db.del("weighIns", existing.date);
-      await db.put("weighIns", { date: d, kg: round1(kg), at: new Date().toISOString() });
+      await db.put("weighIns", { date: d, kg: round1(kg), at: new Date().toISOString() }, existing);
       await syncProfileWeight();
       rerender();
       if (fromHistory) await openHistory(); else closePanel();
@@ -302,7 +321,8 @@ async function importCsv(text) {
     await openHistory(`No weigh-ins found in that file.${skipNote.length ? ` Skipped ${skipNote.slice(0, 3).join("; ")}${skipNote.length > 3 ? "; …" : ""}.` : ""}`, "bad");
     return;
   }
-  const have = new Set((await db.getAll("weighIns")).map((w) => w.date));
+  const local = await db.readBatch(["weighIns", "meta"]);
+  const have = new Set(local.weighIns.map(w => w.date));
   const replacing = usable.filter((r) => have.has(r.date)).length;
   const lines = [
     `Add ${usable.length} weigh-ins from ${usable[0].date} to ${usable[usable.length - 1].date}?`,
@@ -311,8 +331,7 @@ async function importCsv(text) {
   ].filter(Boolean);
   if (!confirm(lines.join("\n\n"))) { await openHistory("Import cancelled. Nothing changed."); return; }
   const at = new Date().toISOString();
-  await db.putMany("weighIns", usable.map((r) => ({ ...r, at })));
-  await syncProfileWeight();
+  await db.putBatch(weightImportRows(local, usable.map(r => ({ ...r, at }))), local);
   rerender();
   await openHistory(`Imported ${usable.length} weigh-ins${skipNote.length ? `, skipped ${skipNote.length} ${skipNote.length === 1 ? "line" : "lines"}` : ""}.`, "good");
 }

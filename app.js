@@ -9,7 +9,7 @@ import { recordCount, mergeStores, diffStores } from "./merge.js";
 import { esc, initPanel, focusKey, restoreFocus } from "./ui.js";
 import { syncSection, handleSyncAct, handleSyncSubmit, setSyncHooks, clearSyncNote, autoSync, syncErrorNotice, hideSyncNotice } from "./sync-view.js";
 import { nutritionView, todayTiles, handleViewClick, setRerender } from "./nutrition-view.js";
-import { weightCard, handleWeightClick, setWeightRerender, syncProfileWeight } from "./weight-view.js";
+import { weightCard, handleWeightClick, setWeightRerender, weightImportRows } from "./weight-view.js";
 import { detectMfpFile, parseMfpNutrition, parseMfpWeights, parseMfpExercise, planMfpImport, mfpConfirmText, planIsEmpty } from "./mfp.js";
 import { dayKey } from "./nutrition.js";
 import { progressView, handleProgressClick, setProgressRerender } from "./progress-view.js";
@@ -230,7 +230,7 @@ async function renderSheet(message = "", tone = "") {
       <button type="button" class="btn" data-act="export">Export backup (JSON)</button>
       <button type="button" class="btn ghost" data-act="import">Import backup…</button>
     </div>
-    <p class="hint">Importing merges the backup into what is stored here: records from both are kept, and where both have the same one, the newer edit wins. Nothing is replaced.</p>
+    <p class="hint">Import merges the backup with this device. Newer edits win. Deletions in the backup can remove older records here.</p>
     <div class="stack">
       <button type="button" class="btn ghost" data-act="mfp">Import MyFitnessPal…</button>
       <button type="button" class="btn ghost" data-act="lift-plans">Workout plans &amp; programs</button>
@@ -261,17 +261,20 @@ async function doImport(file) {
   if (!parsed.ok) { await renderSheet(parsed.error, "bad"); return; }
   const total = recordCount(parsed.backup.stores);
   const when = parsed.backup.exportedAt ? ` from ${fmtDate(parsed.backup.exportedAt)}` : "";
-  if (!confirm(`Merge the backup${when} (${total} records) into the data on this device? Records from both are kept; where both have the same one, the newer edit wins. Nothing is replaced.`)) {
+  const deletions = parsed.backup.stores.deleted?.length ?? 0;
+  const warning = deletions ? ` The backup includes ${deletions} ${deletions === 1 ? "deletion" : "deletions"} that can remove older records on this device.` : "";
+  const local = await db.dumpAll();
+  if (!confirm(`Merge the backup${when} (${total} records) into the data on this device? Newer edits win.${warning}`)) {
     await renderSheet("Import cancelled. Nothing changed.");
     return;
   }
   // Owner decision: an import merges, never replaces (the same merge as sync).
-  const local = await db.dumpAll();
   const merged = mergeStores(local, parsed.backup.stores, db.KEY_PATHS);
-  const { applied } = await db.applyChanges(diffStores(local, merged, db.KEY_PATHS));
+  const { applied } = await db.applyChanges(diffStores(local, merged, db.KEY_PATHS), undefined, local);
   // The data has changed by now: a failure to stamp the time must not report "Nothing changed".
   try { await db.setMeta("lastImportAt", new Date().toISOString()); } catch {}
-  await renderSheet(applied ? `Imported: ${applied} ${applied === 1 ? "record" : "records"} added or updated.` : "Everything in that backup is already here. Nothing changed.", "good");
+  const result = applied ? `Import changed ${applied} ${applied === 1 ? "record" : "records"}.` : "No changes to your log.";
+  await renderSheet(result, "good");
   render();
 }
 
@@ -304,8 +307,8 @@ async function importMfp(files) {
     else if (kind === "exercise") { const r = parseMfpExercise(text); exercise.push(...r.rows); skipped += r.skipped.length; }
     else ignored.push(`${file.name} is not a MyFitnessPal export file and is left out.`);
   }
-  const [entries, myFoods, weighIns, days] = await Promise.all([db.getAll("entries"), db.getAll("myFoods"), db.getAll("weighIns"), db.getAll("days")]);
-  const plan = planMfpImport({ meals, weights, exercise, entries, myFoods, weighIns, days, today: dayKey() });
+  const local = await db.readBatch(["entries", "myFoods", "weighIns", "days", "meta"]);
+  const plan = planMfpImport({ meals, weights, exercise, ...local, today: dayKey() });
   const found = meals.length || weights.length || exercise.length;
   if (planIsEmpty(plan)) {
     const why = found ? "Everything in those files is already here." : "No meals, weights or exercise found in those files.";
@@ -314,10 +317,7 @@ async function importMfp(files) {
   }
   if (!confirm(mfpConfirmText(plan, { ignored, skipped, unit }))) { await renderSheet("Import cancelled. Nothing changed."); return; }
   const entriesOut = [...plan.entries, ...plan.fillEntries], foodsOut = [...plan.myFoods, ...plan.fillFoods];
-  if (entriesOut.length) await db.putMany("entries", entriesOut);
-  if (foodsOut.length) await db.putMany("myFoods", foodsOut);
-  if (plan.weighIns.length) { await db.putMany("weighIns", plan.weighIns); await syncProfileWeight(); }
-  if (plan.days.length) await db.putMany("days", plan.days);
+  await db.putBatch({ entries: entriesOut, myFoods: foodsOut, days: plan.days, ...weightImportRows(local, plan.weighIns) }, local);
   const done = [
     plan.entries.length ? `${plan.entries.length} ${plan.entries.length === 1 ? "meal" : "meals"}` : "",
     plan.myFoods.length ? `${plan.myFoods.length} ${plan.myFoods.length === 1 ? "my food" : "my foods"}` : "",
@@ -344,6 +344,8 @@ setAccountHooks({
     return dialog.open ? renderSheet().catch((e) => console.warn("genki: could not redraw the sheet", e)) : undefined;
   },
   restored: () => render(),
+  // Drop all cached drafts, open dialogs and Undo callbacks after a shared-phone erase.
+  erased: () => location.reload(),
 });
 
 // The Data & backup sheet; from a Today notice it opens at that section ("sync", "account").
@@ -409,6 +411,7 @@ if (signInHash) history.replaceState(null, "", `${location.pathname}${location.s
 
 try {
   await db.openDB();
+  await db.pinLocalData();
   if (!(await db.getMeta("createdAt", null))) await db.setMeta("createdAt", new Date().toISOString());
 } catch (e) {
   storeError = e.message;

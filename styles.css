@@ -450,8 +450,9 @@ code { font-size: 13px; background: var(--surface-2); padding: 1px 5px; border-r
 #panel-dialog .sheet, #data-dialog .sheet { max-height: 92dvh; overflow-y: auto; }
 .sheet-head .grow { flex: 1; margin: 0 8px; font-size: 19px; overflow-wrap: anywhere; }
 .form { display: grid; gap: 14px; }
-.form .grid2 { gap: 12px; }
-.field { display: grid; gap: 4px; min-width: 0; }
+.form .grid2 { gap: 12px; align-items: start; }
+.form .grid2:not(:has(.hint)) { align-items: end; }
+.field { display: grid; gap: 4px; min-width: 0; align-content: start; }
 .field > span, .seg legend { font-size: 13px; font-weight: 600; color: var(--muted); }
 .field input, .field select, .search {
   width: 100%; min-height: 46px; padding: 10px 12px;
@@ -617,6 +618,7 @@ fieldset.plain legend { padding: 0; margin-bottom: 6px; }
 .undo-bar[hidden] { display: none; }
 .undo-bar span { flex: 1; min-width: 0; }
 .undo-bar button { min-height: 40px; padding: 0 16px; border-radius: 999px; border: 0; background: var(--accent); color: var(--accent-ink); font-weight: 700; text-decoration: none; }
+dialog > .undo-bar { bottom: calc(16px + env(safe-area-inset-bottom)); }
 .rest-bar { height: 4px; border-radius: 99px; background: color-mix(in srgb, var(--bg) 20%, transparent); overflow: hidden; }
 .rest-bar i { display: block; height: 100%; background: var(--accent); }
 .rest-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
@@ -778,11 +780,11 @@ h3.lift-ex-name { margin: 0; font-size: 17px; color: var(--ink); text-transform:
 
 /* ---------- daily tips & Field Guide notes ---------- */
 .note-daily {
-  position: relative; isolation: isolate; overflow: hidden;
+  position: relative; isolation: isolate; overflow: clip;
   background: var(--accent-deep); color: var(--accent-ink);
 }
 .contours {
-  position: absolute; pointer-events: none; z-index: -1; top: -24px; right: -18px;
+  position: absolute; pointer-events: none; z-index: -1; top: -18px; right: 0;
   width: 64%; max-width: 240px; stroke-width: 1.1; opacity: .1;
 }
 .note-daily .note-chip, .note-daily .note-counter { color: inherit; font-size: 12px; }

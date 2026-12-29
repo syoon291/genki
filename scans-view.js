@@ -4,7 +4,7 @@
 import * as db from "./db.js";
 import { dayKey } from "./nutrition.js";
 import { SCAN_FIELDS, parseScanForm, sortScans, shown, scanChanges, overWeighIn, scanMessage, fromKg } from "./scans.js";
-import { esc, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn, backBtn } from "./ui.js";
+import { esc, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn, backBtn, offerUndo } from "./ui.js";
 
 let rerender = () => {};
 export function setScanRerender(fn) { rerender = fn; }
@@ -120,11 +120,17 @@ async function openScan(id, { fromHistory = false } = {}) {
     click: async (act) => {
       if (act === "back") await openHistory();
       if (act === "delete" && existing) {
-        if (!confirm(`Delete the body scan from ${when(existing)}? This cannot be undone.`)) return;
-        await db.del("bodyScans", existing.id);
+        if (!confirm(`Delete the body scan from ${when(existing)}?`)) return;
+        await db.changeRecord("bodyScans", existing, null);
         rerender();
         if (fromHistory) await openHistory(); else closePanel();
-        announce(`Body scan from ${fmtDay(existing.date)} deleted.`);
+        offerUndo(`Deleted body scan from ${fmtDay(existing.date)}.`, async () => {
+          await db.changeRecord("bodyScans", null, existing);
+          rerender();
+          const dlg = document.querySelector("#panel-dialog");
+          if (dlg?.open && dlg.querySelector("#panel-title")?.textContent === "Body scans") await openHistory();
+          announce(`Restored body scan from ${fmtDay(existing.date)}.`);
+        });
       }
     },
     input: (e) => {
@@ -141,9 +147,7 @@ async function openScan(id, { fromHistory = false } = {}) {
       const clash = all.find((s) => s.id === scan.id && s.id !== existing?.id);
       if (clash && !confirm(`There is already a scan on ${when(clash)}. Replace it?`)) return;
       const record = { ...scan, at: new Date().toISOString() };
-      await db.put("bodyScans", record);
-      // Moving a scan to another day or time: drop the old record (after the new one is safe).
-      if (existing && existing.id !== scan.id) await db.del("bodyScans", existing.id);
+      await db.put("bodyScans", record, existing, { bodyScans: all });
       await db.setMeta(UNIT_KEY, scan.unit);
       const before = sortScans(all.filter((s) => s.id !== scan.id && s.id !== existing?.id && (s.date < scan.date || (s.date === scan.date && (s.time ?? "") < (scan.time ?? "")))));
       rerender();

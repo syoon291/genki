@@ -283,7 +283,7 @@ function macros(d) {
 
 // Seven bars stacked from each macro's share of the day's calories.
 function splitChart(wk) {
-  const W = 340, H = 140, P = { l: 30, r: 6, t: 6, b: 22 };
+  const W = 340, H = 140, P = { l: 40, r: 6, t: 6, b: 22 };
   const ph = H - P.t - P.b, bw = (W - P.l - P.r) / 7;
   const f = (n) => n.toFixed(1);
   const today = dayKey();

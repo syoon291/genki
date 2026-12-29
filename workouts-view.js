@@ -42,7 +42,7 @@ async function load(data = null) {
       db.getMeta(META.form, null), db.getMeta(META.focus, null), db.getMeta(META.liftlog, null), db.getAll("workouts"), db.getAll("exercises"),
     ]);
   const names = Object.fromEntries(exercises.map((e) => [e.id, e.name]));
-  S = { plan, next, draft, unit: "lb", form: { ...DEFAULT_FORM, ...(form || {}) }, focus, liftlog, sessions, names };
+  S = { plan, next, draft, savedDraft: JSON.stringify(draft), unit: "lb", form: { ...DEFAULT_FORM, ...(form || {}) }, focus, liftlog, sessions, names };
   return S;
 }
 
@@ -274,38 +274,61 @@ function liftlogOffer() {
 // Adds sessions genki does not have yet; takes the plan, unit and rotation only
 // when genki has no plan of its own. Returns a message.
 async function importLiftlog(d) {
-  const fresh = L.newSessions(S.sessions, d.sessions);
-  if (fresh.length) await db.putMany("workouts", fresh);
-  const tookPlan = !S.plan && d.plan;
+  const local = await db.readBatch(["workouts", "meta"]);
+  const fresh = L.newSessions(local.workouts, d.sessions);
+  const tookPlan = !local.meta.find(r => r.key === META.plan)?.value && d.plan;
+  const meta = [{ key: META.liftlog, value: new Date().toISOString() }];
   if (tookPlan) {
-    await db.setMeta(META.plan, d.plan);
-    await db.setMeta(META.next, d.next);
-    await db.setMeta(META.unit, d.unit);
-    if (d.form) await db.setMeta(META.form, { ...DEFAULT_FORM, ...d.form });
+    meta.push({ key: META.plan, value: d.plan }, { key: META.next, value: d.next }, { key: META.unit, value: d.unit });
+    if (d.form) meta.push({ key: META.form, value: { ...DEFAULT_FORM, ...d.form } });
   }
-  await db.setMeta(META.liftlog, new Date().toISOString());
+  await db.putBatch({ workouts: fresh, meta }, local);
   return `Brought over ${plural(fresh.length, "session")}${tookPlan ? " and your plan" : ""}.`;
 }
 
 // A workout history file: adds the sessions genki does not have yet (by id, so
 // importing the same file twice adds nothing) and the exercises they use.
-// Shows weights in the file's unit when the app is still on kg.
-async function importHistory(d) {
-  const fresh = L.newSessions(S.sessions, d.sessions).map((s) => (
-    d.unit === "kg" ? { ...s, sets: s.sets.map((x) => ({ ...x, w: x.w > 0 ? +(x.w * L.LB_PER_KG).toFixed(2) : 0 })) } : s
-  ));
+async function importHistory(d, storedUnit, local) {
+  const fresh = L.historyInPounds(L.newSessions(local.workouts, d.sessions), storedUnit);
+  const names = Object.fromEntries(local.exercises.map(e => [e.id, e.name]));
   const used = new Set(fresh.flatMap((s) => s.sets.map((x) => x.exId)));
-  const exercises = d.exercises.filter((e) => used.has(e.id) && S.names[e.id] !== e.name);
+  const exercises = d.exercises.filter((e) => used.has(e.id) && names[e.id] !== e.name);
   // An owner exercise already here under another name takes the file's name (so
   // a re-run after merging names takes effect); the message says so.
-  const renamed = L.renamedText(exercises, S.names);
-  if (exercises.length) await db.putMany("exercises", exercises);
-  if (fresh.length) await db.putMany("workouts", fresh);
+  const renamed = L.renamedText(exercises, names);
+  await db.putBatch({ exercises, workouts: fresh }, local);
   const sets = fresh.reduce((a, s) => a + s.sets.length, 0);
   const had = d.sessions.length - fresh.length;
   let text = `Added ${plural(fresh.length, "session")} (${plural(sets, "set")})${had ? `; ${plural(had, "session")} ${had === 1 ? "was" : "were"} already here` : ""}.`;
   if (renamed) text += ` ${renamed}`;
   return text;
+}
+
+// The file's old display preference says nothing about the stored numbers.
+// Only a new, weighted set needs a choice. Closing the sheet leaves data alone.
+async function reviewHistory(d) {
+  const local = await db.readBatch(["workouts", "exercises"]);
+  const sample = !d.storedUnit && L.newSessions(local.workouts, d.sessions)
+    .flatMap(s => s.sets).find(set => set.w > 0);
+  const save = async unit => {
+    note = { text: await importHistory(d, unit, local), tone: "good" };
+    rerender();
+  };
+  if (!sample) return save(d.storedUnit || "lb");
+  const pounds = L.fmtLoad(L.toLb(sample.w, "kg"), "lb");
+  openPanel(`<div class="sheet-head"><h2 id="panel-title">Check weight units</h2>${closeBtn}</div>
+    <p>This older file lists ${sample.w} for the first weight without saying which unit it uses. Which looks right?</p>
+    <div class="foot-actions">
+      <button type="button" class="btn ghost" data-act="lb">${sample.w} lb</button>
+      <button type="button" class="btn ghost" data-act="kg">${sample.w} kg (${pounds} lb)</button>
+    </div>
+    <p class="hint">This choice applies to all new sets. Close to cancel without importing.</p>`, {
+    click: async unit => {
+      if (!L.UNITS.includes(unit)) return;
+      closePanel();
+      await save(unit);
+    },
+  });
 }
 
 // Reps text that is typed but does not read as rep notation.
@@ -661,14 +684,34 @@ export function initRestTimer() {
 
 // ---------- events ----------
 
-const saveDraft = () => db.setMeta(META.draft, S.draft);
+// A confirmation only covers the session the person saw. Compare that exact
+// draft on destructive actions. For autosave, compare the last successful
+// write from this view and queue snapshots so rapid typing stays in order.
+function saveSession(state, draft, { previous, meta = [], workouts = [] } = {}) {
+  const value = structuredClone(draft);
+  const expected = JSON.stringify(previous);
+  return queue(async () => {
+    const local = await db.readBatch(["meta"]);
+    const get = key => local.meta.find(r => r.key === key)?.value ?? null;
+    if (JSON.stringify(get(META.draft)) !== (expected ?? state.savedDraft)
+      || JSON.stringify(get(META.plan)) !== JSON.stringify(state.plan)
+      || (get(META.next) ?? 0) !== state.next) {
+      throw new Error("Your plan or session changed. Reopen Workouts to review the latest sets.");
+    }
+    await db.putBatch({ workouts, meta: [...meta, { key: META.draft, value }] }, local);
+    if (value) state.savedDraft = JSON.stringify(value);
+  });
+}
+const saveDraft = () => saveSession(S, S.draft);
 const toTop = () => window.scrollTo(0, 0);
 
 async function start(i) {
   if (!S) await load();
   if (S.draft && !confirm(`Drop the ${S.draft.day} session in progress and start a new one?`)) return;
-  S.draft = L.newDraft(S.plan, i, S.sessions, S.unit);
-  await saveDraft();
+  const state = S;
+  const draft = L.newDraft(state.plan, i, state.sessions, state.unit);
+  await saveSession(state, draft, { previous: state.draft });
+  state.draft = draft;
   lastSaved = null;
   sub = "train";
   if (location.hash !== "#workouts") location.hash = "workouts"; else rerender();
@@ -682,10 +725,17 @@ async function finish() {
   if (!sets.length) { alert("No sets with reps yet. Log at least one set, or discard the session."); return; }
   const session = { id: `w-${Date.now().toString(36)}`, date: new Date().toISOString(), day: d.day, sets, minutes: Math.round((Date.now() - d.started) / 60000) };
   const prs = L.newRecords(S.sessions, session);
-  S.draft = null; // before any await: a second tap or a late keystroke must not save or resurrect this session
-  await db.put("workouts", session);
-  await db.setMeta(META.next, (d.dayIdx + 1) % S.plan.schedule.length);
-  await db.setMeta(META.draft, null);
+  const state = S;
+  state.draft = null; // before any await: ignore a second tap or late keystroke
+  try {
+    await saveSession(state, null, {
+      previous: d, workouts: [session],
+      meta: [{ key: META.next, value: (d.dayIdx + 1) % state.plan.schedule.length }],
+    });
+  } catch (err) {
+    if (!state.draft) state.draft = d;
+    throw err;
+  }
   lastSaved = { session, prs };
   stopTimer();
   rerender();
@@ -715,9 +765,9 @@ function msg(text, tone = "") {
 let chain = Promise.resolve();
 function queue(fn) { const p = chain.then(fn); chain = p.catch(() => {}); return p; }
 
-async function saveDay(key, sets, existing) {
-  if (sets.length) await db.put("workouts", L.logRecord(key, sets, existing));
-  else if (existing) await db.del("workouts", L.logId(key));
+async function saveDay(key, sets, existing, fallback) {
+  const next = sets.length ? L.logRecord(key, sets, existing ?? fallback) : null;
+  if (next || existing) await db.changeRecord("workouts", existing ?? null, next);
 }
 
 const daySetCount = async (key) => (await db.getAll("workouts")).filter((s) => L.sessionDay(s) === key).reduce((a, s) => a + s.sets.length, 0);
@@ -821,7 +871,8 @@ function openPicker() {
 // Change or delete one set of the shown day's log.
 function openSetEdit(i) {
   const key = day;
-  const x = logRec()?.sets[i];
+  const rec = logRec();
+  const x = rec?.sets[i];
   if (!x) return;
   const name = exName(x.exId);
   openPanel(`<div class="sheet-head"><h2 id="panel-title">${esc(name)}</h2>${closeBtn}</div>
@@ -837,12 +888,12 @@ function openSetEdit(i) {
     </form>`, {
     click: async (act) => {
       if (act !== "del") return;
-      let prevSets = null;
+      let snap = null;
       const emptied = await queue(async () => {
-        const rec = await db.get("workouts", L.logId(key));
-        if (!rec || rec.sets[i]?.exId !== x.exId) return null;
-        prevSets = [...rec.sets];
-        await saveDay(key, L.removeSetAt(rec.sets, i), rec);
+        const prevSets = rec.sets.map((s) => ({ ...s }));
+        const afterSets = L.removeSetAt(rec.sets, i);
+        snap = { prevSets, afterSets, removedSet: { ...rec.sets[i] }, index: i };
+        await saveDay(key, afterSets, rec);
         openDrop = null;
         // Its last set: the card stays on screen, empty, like a just-added exercise.
         const gone = L.emptiedBy(rec.sets, i);
@@ -854,24 +905,21 @@ function openSetEdit(i) {
       // the re-render may have moved); queue ours behind it so the reps box wins.
       if (emptied) document.getElementById("panel-dialog").addEventListener("close", () => setTimeout(() => focusEntry(emptied), 0), { once: true });
       closePanel();
-      announce(`${name}: set deleted. ${plural(await daySetCount(key), "set")} on this day.`);
-      if (prevSets) {
-        offerUndo(`Deleted ${name} set.`, async () => {
-          await queue(async () => {
-            const cur = await db.get("workouts", L.logId(key));
-            await saveDay(key, prevSets, cur);
-          });
-          await rerender();
-          announce(`Restored ${name} set.`);
+      offerUndo(`Deleted ${name} set.`, async () => {
+        await queue(async () => {
+          const cur = await db.get("workouts", L.logId(key));
+          const next = L.restoreRemovedSet(cur?.sets || [], snap);
+          await saveDay(key, next, cur, rec);
+          if (emptied && pending[key]) pending[key] = pending[key].filter((id) => id !== emptied);
         });
-      }
+        await rerender();
+        announce(`Restored ${name} set. ${plural(await daySetCount(key), "set")} on this day.`);
+      });
     },
     submit: async (form) => {
       const p = L.parseReps(form.elements.reps.value);
       if (!p) { panelEl().querySelector("#lift-edit-msg").textContent = "Reps need a number, in rep notation (8, 7.4H, 10R:7L)."; panelEl().querySelector("#lift-edit-msg").className = "msg bad"; form.elements.reps.focus(); return; }
       await queue(async () => {
-        const rec = await db.get("workouts", L.logId(key));
-        if (!rec || rec.sets[i]?.exId !== x.exId) return;
         const first = rec.sets.findIndex((y) => y.exId === x.exId) === i;
         const [next] = L.entrySets(x.exId, { count: 1, set: p, w: null, unit: null }, form.elements.w.value, S.unit, !first);
         if (x.bw) next.bw = true;
@@ -928,15 +976,31 @@ export async function handleLiftClick(act, el) {
     }
     case "lift-remove-ex": {
       const exId = el.dataset.ex, key = day;
-      const n = (logRec()?.sets || []).filter((x) => x.exId === exId).length;
+      const rec = logRec();
+      const removedSets = (rec?.sets || []).filter((x) => x.exId === exId);
+      const n = removedSets.length;
       if (n && !confirm(`Remove ${exName(exId)} and its ${plural(n, "set")} from this day?`)) break;
       if (pending[key]) pending[key] = pending[key].filter((id) => id !== exId);
+      let snap = null;
       if (n) await queue(async () => {
-        const rec = await db.get("workouts", L.logId(key));
-        if (rec) await saveDay(key, rec.sets.filter((x) => x.exId !== exId), rec);
+        const prevSets = rec.sets.map((s) => ({ ...s }));
+        const afterSets = rec.sets.filter((x) => x.exId !== exId);
+        snap = { prevSets, afterSets, removedSets };
+        await saveDay(key, afterSets, rec);
       });
       await rerender();
-      if (n) announce(`${exName(exId)} removed from this day.`);
+      if (snap) {
+        const label = exName(exId);
+        offerUndo(`Removed ${label} (${plural(snap.removedSets.length, "set")}).`, async () => {
+          await queue(async () => {
+            const cur = await db.get("workouts", L.logId(key));
+            const next = L.restoreRemovedExercise(cur?.sets || [], snap);
+            await saveDay(key, next, cur, rec);
+          });
+          await rerender();
+          announce(`Restored ${label}. ${plural(await daySetCount(key), "set")} on this day.`);
+        });
+      }
       break;
     }
     case "lift-form": {
@@ -946,9 +1010,10 @@ export async function handleLiftClick(act, el) {
     }
     case "lift-use-plan":
       if (S.draft && !confirm(`Switching plans drops the ${S.draft.day} session in progress. Switch?`)) break;
-      await db.setMeta(META.plan, L.generatePlan(S.form));
-      await db.setMeta(META.next, 0);
-      await db.setMeta(META.draft, null);
+      await saveSession(S, null, { previous: S.draft, meta: [
+        { key: META.plan, value: L.generatePlan(S.form) },
+        { key: META.next, value: 0 },
+      ] });
       sub = "train"; rerender(); toTop(); break;
     case "lift-unit": {
       const to = el.dataset.val;
@@ -959,9 +1024,9 @@ export async function handleLiftClick(act, el) {
           const v = parseFloat(x.w);
           if (Number.isFinite(v) && v > 0) x.w = String(+(L.toKg(v, S.unit) * (to === "lb" ? L.LB_PER_KG : 1)).toFixed(1)); // 0.1 steps: a kg/lb toggle never drifts
         }
-        await saveDraft();
-      }
-      await db.setMeta(META.unit, to); rerender(); break;
+        await saveSession(S, S.draft, { meta: [{ key: META.unit, value: to }] });
+      } else await db.setMeta(META.unit, to);
+      rerender(); break;
     }
     case "lift-start": await start(+el.dataset.day); break;
     case "lift-done": {
@@ -1008,11 +1073,24 @@ export async function handleLiftClick(act, el) {
     }
     case "lift-finish": await finish(); break;
     case "lift-discard":
-      if (confirm("Discard this session? Nothing from it is saved.")) { S.draft = null; await db.setMeta(META.draft, null); stopTimer(); rerender(); }
+      if (S.draft && confirm("Discard this session? Nothing from it is saved.")) {
+        const state = S;
+        await saveSession(state, null, { previous: state.draft });
+        state.draft = null;
+        stopTimer(); rerender();
+      }
       break;
     case "lift-delete": {
       const s = S.sessions.find((x) => x.id === el.dataset.id);
-      if (s && confirm(`Delete ${s.day} on ${date(s.date)}? This cannot be undone.`)) { await db.del("workouts", s.id); rerender(); }
+      if (s && confirm(`Delete ${s.day} on ${date(s.date)}?`)) {
+        await queue(() => db.changeRecord("workouts", s, null));
+        await rerender();
+        offerUndo(`Deleted ${s.day} on ${date(s.date)}.`, async () => {
+          await queue(() => db.changeRecord("workouts", null, s));
+          await rerender();
+          announce(`Restored ${s.day} on ${date(s.date)}.`);
+        });
+      }
       break;
     }
     case "lift-csv": download(`genki-workouts-${new Date().toISOString().slice(0, 10)}.csv`, L.toCSV(S.sessions, S.unit, S.names), "text/csv"); break;
@@ -1067,7 +1145,6 @@ export async function handleLiftInput(ev) {
     const d = L.fromHistoryFile(await file.text());
     if (!d) { msg("That file is not a genki workout history file.", "bad"); return; }
     if (!d.sessions.length) { msg("That file has no sessions with sets in it.", "bad"); return; }
-    note = { text: await importHistory(d), tone: "good" };
-    rerender();
+    await reviewHistory(d);
   }
 }

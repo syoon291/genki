@@ -26,7 +26,7 @@ const UPGRADES = [
     db.createObjectStore("weighIns", { keyPath: KEY_PATHS.weighIns });
   },
   (db) => {
-    // Finished workout sessions: { id, date (ISO time), day, sets: [{ exId, w (kg), reps, rir }], minutes } (set fields added in version 9).
+    // Finished workout sessions: { id, date (ISO time), day, sets: [{ exId, w (lb), reps, rir }], minutes } (set fields added in version 9).
     db.createObjectStore("workouts", { keyPath: KEY_PATHS.workouts });
   },
   (db) => {
@@ -148,38 +148,118 @@ export async function readBatch(stores, indexRanges = {}) {
   return out;
 }
 
+// Every write and tombstone gets a strictly increasing ISO timestamp in this
+// session so an immediate Undo after a delete (even within the same ms) always
+// stamps a newer editedAt than the delete tombstone and survives sync merge.
+let lastStampMs = 0;
+function nextStamp() {
+  const now = Date.now();
+  lastStampMs = Math.max(now, lastStampMs + 1);
+  return new Date(lastStampMs).toISOString();
+}
+
 // Every write stamps editedAt (ISO time) on the record: sync's merge keeps the newer edit.
 const stamped = (record, at) => ({ ...record, editedAt: at });
 
-export async function put(store, record) {
-  const db = await openDB();
-  const tx = db.transaction(store, "readwrite");
-  tx.objectStore(store).put(stamped(record, new Date().toISOString()));
-  return done(tx);
+// This local-only marker changes in the same transaction as a shared-phone
+// erase. An old tab or a late sync must not repopulate the new owner's log.
+// Existing installations have no marker until the first erase.
+const ERA = "localEraseId";
+let tabEra;
+const stale = () => new Error("This phone's account or data changed. Reload genki before continuing.");
+const localOnly = (store, key) => store === "meta" && key === ERA;
+
+export async function pinLocalData() {
+  if (tabEra === undefined) tabEra = await getMeta(ERA, null);
 }
 
-// Several puts in one transaction: all land or none do.
-export async function putMany(store, records) {
+async function writeStores(names, era, write) {
   const db = await openDB();
-  const tx = db.transaction(store, "readwrite");
-  const os = tx.objectStore(store);
-  const at = new Date().toISOString();
-  for (const r of records) os.put(stamped(r, at));
-  return done(tx);
+  const stores = new Set(names);
+  if (era !== undefined) stores.add("meta");
+  const tx = db.transaction([...stores], "readwrite");
+  const finished = done(tx);
+  let failure;
+  const abort = (err) => { failure = err; tx.abort(); };
+  const run = (actual) => {
+    try {
+      if (actual !== era) throw stale();
+      write(tx, abort);
+    } catch (err) {
+      // A synchronous put() failure would otherwise commit an earlier clear().
+      abort(err);
+    }
+  };
+  if (era === undefined) run();
+  else {
+    const req = tx.objectStore("meta").get(ERA);
+    req.onsuccess = () => run(req.result?.value ?? null);
+  }
+  try { await finished; } catch (err) { throw failure || err; }
+  if (failure) throw failure;
+}
+
+function removeRecord(tx, store, key, at) {
+  if (localOnly(store, key)) throw new Error("Reserved device setting.");
+  tx.objectStore(store).delete(key);
+  tx.objectStore(TOMBSTONES).put({ id: tombstoneId(store, key), store, key, at });
+}
+
+// A date/time edit can change a record's key. Save the replacement and
+// tombstone the old key together, only if the original is still current.
+export function put(store, record, previous, confirmed) {
+  if (!previous) return putBatch({ [store]: [record] }, confirmed);
+  return changeRecord(store, previous, record, confirmed);
+}
+
+// A null previous record means the key must still be vacant (e.g. Undo).
+export function changeRecord(store, previous, record, confirmed) {
+  const key = (previous ?? record)[KEY_PATHS[store]];
+  return writeConfirmed([store, TOMBSTONES], tabEra, confirmed, (tx, abort) => {
+    const os = tx.objectStore(store);
+    const req = os.get(key);
+    req.onsuccess = () => {
+      try {
+        if (JSON.stringify(req.result ?? null) !== JSON.stringify(previous)) throw new Error("This record changed. Reopen it before saving.");
+        if (!record) return removeRecord(tx, store, key, nextStamp());
+        if (localOnly(store, record.key)) throw new Error("Reserved device setting.");
+        const at = nextStamp();
+        os.put(stamped(record, at));
+        if (record[KEY_PATHS[store]] !== key) removeRecord(tx, store, key, at);
+      } catch (err) { abort(err); }
+    };
+  });
+}
+
+export function putMany(store, records) {
+  return putBatch({ [store]: records });
+}
+
+// Commit all parts of one save together. For imports, check the same
+// snapshots used to build the preview so a newer local edit always survives.
+export function putBatch(groups, confirmed) {
+  const names = Object.keys(groups).filter(name => groups[name].length);
+  if (!names.length) return Promise.resolve();
+  const write = tx => {
+    const at = nextStamp();
+    for (const store of names) {
+      const os = tx.objectStore(store);
+      for (const r of groups[store]) {
+        if (localOnly(store, r.key)) throw new Error("Reserved device setting.");
+        os.put(stamped(r, at));
+      }
+    }
+  };
+  return writeConfirmed(names, tabEra, confirmed, write);
 }
 
 // Delete records and leave a tombstone for each, so a sync removes them from
 // genki-data (and other devices) instead of bringing them back.
-export async function delMany(store, keys) {
-  const db = await openDB();
-  const tx = db.transaction([store, TOMBSTONES], "readwrite");
-  const os = tx.objectStore(store), ts = tx.objectStore(TOMBSTONES);
-  const at = new Date().toISOString();
-  for (const key of keys) {
-    os.delete(key);
-    ts.put({ id: tombstoneId(store, key), store, key, at });
-  }
-  return done(tx);
+export function delMany(store, keys) {
+  return writeStores([store, TOMBSTONES], tabEra, (tx) => {
+    const at = nextStamp();
+    for (const key of keys) removeRecord(tx, store, key, at);
+  });
 }
 
 export const del = (store, key) => delMany(store, [key]);
@@ -188,23 +268,27 @@ export const del = (store, key) => delMany(store, [key]);
 // stamping or tombstoning (the merged records and tombstones carry their own).
 // A record that changed on this device since the dump the merge started from
 // is left alone: the next sync carries that edit. Returns how many records
-// (not counting tombstones) changed.
-export async function applyChanges(changes) {
+// (not counting tombstones) changed. For a file import, require the whole
+// confirmed snapshot so a skipped edit cannot inherit a deletion marker.
+export async function applyChanges(changes, era = tabEra, confirmed) {
   if (!changes.length) return { applied: 0, skipped: 0 };
-  const db = await openDB();
-  const tx = db.transaction([...new Set(changes.map((c) => c.store))], "readwrite");
-  const finished = done(tx);
   let applied = 0, skipped = 0;
-  for (const c of changes) {
-    const os = tx.objectStore(c.store);
-    const req = os.get(c.key);
-    req.onsuccess = () => {
-      if (JSON.stringify(req.result ?? null) !== JSON.stringify(c.before ?? null)) { skipped++; return; }
-      if (c.after) os.put(c.after); else os.delete(c.key);
-      if (c.store !== TOMBSTONES) applied++;
-    };
-  }
-  await finished;
+  await writeConfirmed(changes.map(c => c.store), era, confirmed, (tx, abort) => {
+    for (const c of changes) {
+      if (localOnly(c.store, c.key)) continue;
+      const os = tx.objectStore(c.store);
+      const apply = () => {
+        if (c.after) os.put(c.after); else os.delete(c.key);
+        if (c.store !== TOMBSTONES) applied++;
+      };
+      if (confirmed) { apply(); continue; }
+      const req = os.get(c.key);
+      req.onsuccess = () => {
+        if (JSON.stringify(req.result ?? null) !== JSON.stringify(c.before ?? null)) { skipped++; return; }
+        try { apply(); } catch (err) { abort(err); }
+      };
+    }
+  });
   return { applied, skipped };
 }
 
@@ -217,40 +301,69 @@ export function setMeta(key, value) {
   return put("meta", { key, value });
 }
 
-// Every record in every store: { storeName: [records] }.
-export async function dumpAll() {
+// Exclude the device marker from backups, exports and both sync transports.
+// Read it in the same transaction as the records being sent.
+export async function dumpAll(era = tabEra) {
   const db = await openDB();
   const names = [...db.objectStoreNames];
   const tx = db.transaction(names);
   const out = {};
   await Promise.all(names.map(async (n) => { out[n] = await result(tx.objectStore(n).getAll()); }));
+  const current = out.meta.find(r => r.key === ERA)?.value ?? null;
+  if (era !== undefined && era !== current) throw stale();
+  out.meta = out.meta.filter(r => r.key !== ERA);
   return out;
 }
 
-// Replace the contents of every store named in `stores` in one transaction:
-// either the whole import lands or none of it does. Stores the backup does not
-// mention are left as they are, except the tombstones: they are always reset to
-// the file's own (withTombstones).
-export async function replaceAll(fileStores) {
-  const db = await openDB();
+// Another tab can write while a confirmation is open. Compare the affected
+// stores in IndexedDB key order in the same transaction as the change.
+function writeConfirmed(names, era, confirmed, write) {
+  if (!confirmed) return writeStores(names, era, write);
+  const checks = Object.keys(confirmed);
+  return writeStores([...names, ...checks], era, (tx, abort) => {
+    let pending = checks.length;
+    if (!pending) return write(tx, abort);
+    for (const name of checks) {
+      const req = tx.objectStore(name).getAll();
+      req.onsuccess = () => {
+        try {
+          const portable = rows => name === "meta" ? rows.filter(r => r.key !== ERA) : rows;
+          if (JSON.stringify(portable(req.result)) !== JSON.stringify(portable(confirmed[name]))) {
+            throw new Error("This phone's data changed. Check the new edits before trying again.");
+          }
+          if (!--pending) write(tx, abort);
+        } catch (err) { abort(err); }
+      };
+    }
+  });
+}
+
+// Replace only the named stores, resetting tombstones to the file's own.
+// Restoring a backup cannot import or remove this phone's erase marker.
+export async function replaceAll(fileStores, era = tabEra, confirmed) {
+  if (era === undefined) era = await getMeta(ERA, null);
   const stores = withTombstones(fileStores);
-  const names = Object.keys(stores);
-  const tx = db.transaction(names, "readwrite");
-  const finished = done(tx);
-  try {
-    for (const n of names) {
+  await writeConfirmed(Object.keys(stores), era, confirmed ?? await dumpAll(era), (tx) => {
+    for (const [n, rows] of Object.entries(stores)) {
       const os = tx.objectStore(n);
       os.clear();
-      for (const r of stores[n]) os.put(r);
+      for (const r of rows) if (!localOnly(n, r.key)) os.put(r);
+      if (n === "meta" && era !== null) os.put({ key: ERA, value: era });
     }
-  } catch (e) {
-    // put() throws synchronously on a record with no usable key, which would
-    // not abort the transaction: it would commit the clear() and lose data.
-    tx.abort();
-    finished.catch(() => {});
-    throw e;
-  }
-  return finished;
+  });
+}
+
+export async function eraseLog(era, confirmed) {
+  const names = await storeNames();
+  const next = globalThis.crypto?.randomUUID?.() ?? nextStamp() + "-" + Math.random();
+  await writeConfirmed(names, era, confirmed, (tx) => {
+    for (const store of names) tx.objectStore(store).clear();
+    const meta = tx.objectStore("meta");
+    meta.put({ key: ERA, value: next });
+    meta.put(stamped({ key: "createdAt", value: new Date().toISOString() }, nextStamp()));
+  });
+  // A reload will bind the UI to the empty log. Older callbacks stay pinned.
+  return next;
 }
 
 // ---------- device-only store ----------
@@ -299,4 +412,72 @@ export async function delDevice(key) {
   const tx = db.transaction("kv", "readwrite");
   tx.objectStore("kv").delete(key);
   return done(tx);
+}
+
+// A sync can span several requests. Pin its login, link and erase marker.
+// Compare in the same kv transaction as any metadata change. A stale callback
+// cannot restore sync credentials, write an error for a new login or sign it out.
+const identityKeys = ["accountSession", "accountOwner", "syncToken"];
+function readIdentity(os, ready) {
+  const values = {};
+  let pending = identityKeys.length;
+  for (const key of identityKeys) {
+    const req = os.get(key);
+    req.onsuccess = () => {
+      values[key] = req.result ? req.result.value : null;
+      if (!--pending) ready(values);
+    };
+  }
+}
+const userId = s => s?.user?.id ?? null;
+const validString = s => typeof s === "string" && s.trim().length > 0;
+function validateIdentity({ accountSession, accountOwner, syncToken }) {
+  if ((accountSession !== null && !validString(userId(accountSession)))
+    || (accountOwner !== null && !validString(accountOwner))
+    || (syncToken !== null && !validString(syncToken))) throw stale();
+}
+
+export async function syncGuard() {
+  const db = await openDevice();
+  const era = await getMeta(ERA, null);
+  if (tabEra !== undefined && era !== tabEra) throw stale();
+  const tx = db.transaction("kv");
+  const ready = done(tx);
+  let identity;
+  readIdentity(tx.objectStore("kv"), v => { identity = v; });
+  await ready;
+  validateIdentity(identity);
+  const guard = {
+    era,
+    get session() { return identity.accountSession; },
+    get owner() { return identity.accountOwner; },
+    get token() { return identity.syncToken; },
+    async check() { await compare(); },
+    async write(patch, refreshToken) { await compare(patch, refreshToken); },
+    async fetch(...args) { await compare(); return globalThis.fetch(...args); },
+  };
+  async function compare(patch, refreshToken) {
+    if (await getMeta(ERA, null) !== guard.era) throw stale();
+    const handle = await openDevice();
+    const tx = handle.transaction("kv", patch ? "readwrite" : "readonly");
+    const complete = done(tx);
+    const os = tx.objectStore("kv");
+    let next;
+    readIdentity(os, current => {
+      if (current.accountOwner !== guard.owner || current.syncToken !== guard.token
+        || userId(current.accountSession) !== userId(guard.session)
+        || (current.accountSession !== null && !validString(userId(current.accountSession)))
+        || (refreshToken !== undefined && refreshToken !== current.accountSession?.refreshToken)) return;
+      for (const [key, value] of Object.entries(patch ?? {})) {
+        if (value === null) os.delete(key);
+        else os.put({ key, value });
+      }
+      next = current;
+      for (const key of identityKeys) if (patch && Object.hasOwn(patch, key)) next[key] = patch[key];
+    });
+    await complete;
+    if (!next) throw stale();
+    identity = next;
+  }
+  return guard;
 }

@@ -2,6 +2,7 @@
 // a mocked backend. Made-up project, keys, emails and records only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { foodEntry } from "./fixtures.mjs";
 import { sendCode, verifyCode, refreshSession, needsRefresh, deleteAccount, storesToRows, rowsToStores, rowsToPush, stableJson, cloudSync, pullRows, pushRows, sessionFromLink, AccountError } from "../account.js";
 import { tombstoneId } from "../merge.js";
 import { accountConfigProblem } from "../scripts/account-rules.mjs";
@@ -113,7 +114,7 @@ test("delete my account calls the backend's delete function", async () => {
 
 test("records and tombstones map to rows and back", () => {
   const stores = {
-    entries: [{ id: "e1", kcal: 100, editedAt: "2026-01-02T00:00:00.000Z" }, { id: "e3", kcal: 5, editedAt: "2026-01-05T00:00:00.000Z" }],
+    entries: [foodEntry("e1", 100, "2026-01-02T00:00:00.000Z"), foodEntry("e3", 5, "2026-01-05T00:00:00.000Z")],
     weighIns: [{ date: "2026-01-01", kg: 70, at: "2026-01-01T07:00:00.000Z" }],
     deleted: [
       { id: tombstoneId("entries", "e2"), store: "entries", key: "e2", at: "2026-01-03T00:00:00.000Z" },
@@ -139,15 +140,15 @@ test("records and tombstones map to rows and back", () => {
 });
 
 test("a record the database reordered is not uploaded again", () => {
-  const merged = storesToRows({ entries: [{ id: "e1", kcal: 1, editedAt: "2026-01-02T00:00:00.000Z" }] }, KP);
+  const merged = storesToRows({ entries: [foodEntry("e1", 1, "2026-01-02T00:00:00.000Z")] }, KP);
   const row = [...merged.values()][0];
-  const remote = new Map([[[...merged.keys()][0], { ...row, edited_at: "2026-01-02T00:00:00+00:00", data: { kcal: 1, editedAt: "2026-01-02T00:00:00.000Z", id: "e1" } }]]);
+  const remote = new Map([[[...merged.keys()][0], { ...row, edited_at: "2026-01-02T00:00:00+00:00", data: JSON.parse(stableJson(row.data)) }]]);
   assert.equal(rowsToPush(merged, remote).length, 0);
 });
 
 test("first sync of a phone uploads everything; a second sync uploads nothing", async () => {
   const be = backend();
-  const local = { meta: [{ key: "createdAt", value: "2026-01-01T00:00:00.000Z" }], entries: [{ id: "e1", kcal: 100, editedAt: "2026-01-02T00:00:00.000Z" }], weighIns: [], deleted: [] };
+  const local = { meta: [{ key: "createdAt", value: "2026-01-01T00:00:00.000Z" }], entries: [foodEntry("e1", 100, "2026-01-02T00:00:00.000Z")], weighIns: [], deleted: [] };
   const first = await cloudSync(CFG, SESSION, local, KP, be.fetchFn);
   assert.equal(first.pushed, 2);
   assert.equal(be.rows.size, 2);
@@ -155,25 +156,42 @@ test("first sync of a phone uploads everything; a second sync uploads nothing", 
   assert.equal(again.pushed, 0);
 });
 
+test("an earlier first-open date syncs once even if the server row has a later edit stamp", async () => {
+  const localTime = "2026-01-01T00:00:00.000Z", remoteTime = "2026-02-01T00:00:00.000Z";
+  const opened = time => ({ key: "createdAt", value: time, editedAt: time });
+  const be = backend([{ store: "meta", key: '"createdAt"', data: opened(remoteTime), edited_at: remoteTime, deleted: false }]);
+  const first = await cloudSync(CFG, SESSION, { meta: [opened(localTime)] }, KP, be.fetchFn);
+  assert.equal(first.written, 1);
+  assert.equal(be.rows.get('meta|"createdAt"').data.value, localTime);
+  const again = await cloudSync(CFG, SESSION, first.merged, KP, be.fetchFn);
+  assert.equal(again.pushed, 0);
+});
+
+test("a missing or impossible account write count is not an acknowledgement", async () => {
+  for (const count of [null, -1, 2, "1", 0.1]) {
+    await assert.rejects(pushRows(CFG, SESSION, [{}], async () => json(200, count)), /confirm/);
+  }
+});
+
 test("sync merges both ways: the newer edit wins and deletes carry over", async () => {
   const be = backend([
-    { store: "entries", key: '"e1"', data: { id: "e1", kcal: 200, editedAt: "2026-01-05T00:00:00.000Z" }, edited_at: "2026-01-05T00:00:00.000Z", deleted: false },
+    { store: "entries", key: '"e1"', data: foodEntry("e1", 200, "2026-01-05T00:00:00.000Z"), edited_at: "2026-01-05T00:00:00.000Z", deleted: false },
     { store: "entries", key: '"e2"', data: { id: tombstoneId("entries", "e2"), store: "entries", key: "e2", at: "2026-01-05T00:00:00.000Z" }, edited_at: "2026-01-05T00:00:00.000Z", deleted: true },
     { store: "weighIns", key: '"2026-01-04"', data: { date: "2026-01-04", kg: 69, editedAt: "2026-01-04T00:00:00.000Z" }, edited_at: "2026-01-04T00:00:00.000Z", deleted: false },
   ]);
   const local = {
     entries: [
-      { id: "e1", kcal: 100, editedAt: "2026-01-02T00:00:00.000Z" }, // older than the account's
-      { id: "e2", kcal: 50, editedAt: "2026-01-02T00:00:00.000Z" },  // deleted elsewhere later
-      { id: "e3", kcal: 30, editedAt: "2026-01-06T00:00:00.000Z" },  // only here
+      foodEntry("e1", 100, "2026-01-02T00:00:00.000Z"), // older than the account's
+      foodEntry("e2", 50, "2026-01-02T00:00:00.000Z"),  // deleted elsewhere later
+      foodEntry("e3", 30, "2026-01-06T00:00:00.000Z"),  // only here
     ],
     weighIns: [], deleted: [], meta: [],
   };
   const { merged, pushed } = await cloudSync(CFG, SESSION, local, KP, be.fetchFn);
-  assert.deepEqual(merged.entries.map((e) => [e.id, e.kcal]).sort(), [["e1", 200], ["e3", 30]]);
+  assert.deepEqual(merged.entries.map((e) => [e.id, e.base.kcal]).sort(), [["e1", 200], ["e3", 30]]);
   assert.deepEqual(merged.weighIns.map((w) => w.date), ["2026-01-04"]);
   assert.equal(pushed, 1, "only e3 goes up");
-  assert.equal(be.rows.get('entries|"e1"').data.kcal, 200);
+  assert.equal(be.rows.get('entries|"e1"').data.base.kcal, 200);
   assert.equal(be.rows.get('entries|"e2"').deleted, true);
 });
 
@@ -205,11 +223,11 @@ test("the account config takes only a project address and its publishable key", 
   assert.match(accountConfigProblem(CFG.url, ""), /both/);
 });
 
-test("storesToRows and rowsToStores ignore prototype-inherited store names and malformed rows", () => {
+test("account sync skips unknown stores but rejects malformed rows in stores it knows", () => {
   const badStores = {
     toString: [{ id: "x" }],
     constructor: [{ id: "y" }],
-    entries: [{ id: "e1", kcal: 100, editedAt: "2026-01-01T00:00:00.000Z" }],
+    entries: [foodEntry("e1", 100, "2026-01-01T00:00:00.000Z")],
     deleted: [{ id: "toString:\"x\"", store: "toString", key: "x", at: "2026-01-02T00:00:00.000Z" }],
   };
   const rows = storesToRows(badStores, KP);
@@ -219,11 +237,14 @@ test("storesToRows and rowsToStores ignore prototype-inherited store names and m
   const parsed = rowsToStores([
     { store: "toString", key: '"x"', data: { id: "x" }, edited_at: "2026-01-01T00:00:00Z", deleted: false },
     { store: "constructor", key: '"y"', data: { id: "y" }, edited_at: "2026-01-01T00:00:00Z", deleted: true },
-    { store: "entries", key: '"missing"', data: { kcal: 50 }, edited_at: "2026-01-01T00:00:00Z", deleted: false },
-    { store: "entries", key: '""', data: { id: "", kcal: 50 }, edited_at: "2026-01-01T00:00:00Z", deleted: false },
-    { store: "entries", key: '"arr"', data: ["bad"], edited_at: "2026-01-01T00:00:00Z", deleted: false },
-    { store: "entries", key: '"ok"', data: { id: "ok", kcal: 120 }, edited_at: "2026-01-01T00:00:00Z", deleted: false },
+    { store: "entries", key: '"ok"', data: foodEntry("ok"), edited_at: "2026-01-01T00:00:00Z", deleted: false },
   ], KP);
+  const good = [...rows.values()][0];
+  for (const change of [{ data: { kcal: 50 } }, { data: { id: "e1" } }, { data: ["bad"] },
+    { key: '""', data: foodEntry("") }, { key: '"other"' }, { key: "bad" }, { edited_at: "bad" }]) {
+    assert.throws(() => rowsToStores([{ ...good, ...change }], KP), AccountError);
+  }
+  assert.throws(() => rowsToStores([good, good], KP), AccountError);
   assert.deepEqual(parsed.entries.map((e) => e.id), ["ok"]);
   assert.deepEqual(parsed.deleted, []);
 });

@@ -101,6 +101,21 @@ test("fromHistoryFile keeps checked sessions at local noon, with their exercises
   assert.equal(s.sets[2].side, "R");
 });
 
+test("unmarked v1 histories require a choice and convert exactly once", () => {
+  const d = L.fromHistoryFile(file());
+  assert.equal(d.unit, "lb");
+  assert.equal(d.storedUnit, null);
+  assert.throws(() => L.historyInPounds(d.sessions, d.storedUnit), /weight unit/);
+  const original = structuredClone(d.sessions);
+  const pounds = L.historyInPounds(d.sessions, "kg");
+  assert.equal(pounds[0].sets[1].w, +(9 * L.LB_PER_KG).toFixed(2));
+  assert.equal(pounds[0].sets[1].drop, true);
+  assert.deepEqual(d.sessions, original);
+  assert.deepEqual(L.historyInPounds(d.sessions, "lb"), original);
+  assert.equal(L.fromHistoryFile(file({ storedUnit: "stone" })), null);
+  assert.equal(L.fromHistoryFile(file({ storedUnit: "kg" })).storedUnit, "kg");
+});
+
 test("fromHistoryFile drops what it cannot trust", () => {
   for (const raw of [null, "{", JSON.stringify({ genki: "workout-history", v: 2, exercises: [], sessions: [] }), JSON.stringify({ app: "genki" })]) assert.equal(L.fromHistoryFile(raw), null, String(raw));
   const d = L.fromHistoryFile(file({
@@ -144,8 +159,10 @@ test("convertHistory reads the raw reps with the app's notation, in pounds", () 
   assert.deepEqual([s.sets[2].drop, s.sets[2].hard, s.sets[2].rir], [true, true, 0]);
   assert.deepEqual([s.sets[3].w, s.sets[3].repsR, s.sets[3].repsL], [+(20 * L.LB_PER_KG).toFixed(2), 10, 8]);
   assert.deepEqual([s.sets[4].bw, s.sets[4].reps, s.sets[4].note], [true, 8, "slow"]);
-  // What it writes is what the app accepts.
+  // What it writes is what the app accepts, with no second conversion.
   const d = L.fromHistoryFile(JSON.stringify(f));
+  assert.equal(d.storedUnit, "lb");
+  assert.deepEqual(L.historyInPounds(d.sessions, d.storedUnit), d.sessions);
   assert.equal(d.sessions[0].sets.length, 5);
   assert.deepEqual(d.exercises.map((e) => e.name).sort(), ["Test curl", "Test pullups"]);
 });

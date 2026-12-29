@@ -3,7 +3,7 @@
 import * as db from "./db.js";
 import { dayKey, sumEntries } from "./nutrition.js";
 import { EXERCISE_MAX, dayRecord, exerciseProblem, netCalories, exerciseMessage } from "./trackers.js";
-import { esc, int, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn } from "./ui.js";
+import { esc, int, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn, offerUndo } from "./ui.js";
 
 let rerender = () => {};
 export function setTrackerRerender(fn) { rerender = fn; }
@@ -65,7 +65,8 @@ const show = (html, handlers) => (document.querySelector("#panel-dialog").open ?
 
 async function openExercise(date) {
   const today = dayKey();
-  const rec = await loadDay(date);
+  const original = await db.get("days", date);
+  const rec = dayRecord(date, original);
   const has = rec.exerciseKcal !== null || rec.steps !== null;
   const v = (n) => (n === null ? "" : String(n));
   const html = `
@@ -82,19 +83,39 @@ async function openExercise(date) {
       ${has ? `<button class="btn danger" type="button" data-act="clear">Clear this day's exercise</button>` : ""}
       <p class="msg bad" role="status" id="ex-msg"></p>
     </form>`;
-  const save = async (d, kcal, steps) => {
-    const cur = await loadDay(d);
+  const save = async (d, kcal, steps, { silent = false } = {}) => {
+    const stored = d === date ? original : await db.get("days", d);
+    const cur = dayRecord(d, stored);
     const { exerciseSource, ...rest } = cur;
     const next = { ...rest, exerciseKcal: kcal, steps };
-    await db.put("days", next);
+    await db.changeRecord("days", stored ?? null, next);
     const food = sumEntries(await db.getByIndex("entries", "date", d)).kcal;
     rerender();
     closePanel();
-    announce(exerciseMessage(fmtDay(d), next, food));
+    if (!silent) announce(exerciseMessage(fmtDay(d), next, food));
   };
   show(html, {
     click: async (act) => {
-      if (act === "clear") await save(date, null, null);
+      if (act === "clear") {
+        const prev = rec;
+        await save(date, null, null, { silent: true });
+        offerUndo(`Cleared exercise for ${fmtDay(date)}.`, async () => {
+          const stored = await db.get("days", date);
+          if (!stored) return;
+          const cur = dayRecord(date, stored);
+          if (cur.exerciseKcal !== null || cur.steps !== null) return;
+          const next = {
+            ...cur,
+            exerciseKcal: prev.exerciseKcal,
+            steps: prev.steps,
+            ...(prev.exerciseSource ? { exerciseSource: prev.exerciseSource } : {}),
+          };
+          await db.changeRecord("days", stored ?? null, next);
+          const food = sumEntries(await db.getByIndex("entries", "date", date)).kcal;
+          rerender();
+          announce(exerciseMessage(fmtDay(date), next, food));
+        });
+      }
     },
     input: async (e) => {
       // Picking another day loads what that day has.

@@ -29,24 +29,32 @@ function reportError(what, err) {
   if (typeof alert === "function") alert(`That did not work: ${err?.message || err}`);
 }
 
-// A short bar above the tab bar after a removal: what went, and an Undo
-// button that puts it back. One at a time; a new one replaces the last, and
-// it goes by itself after a few seconds. The message is also spoken.
+// A short bar above the tab bar (or inside an open modal sheet so it stays
+// reachable in the top layer) after a removal: what went, and an Undo button
+// that puts it back. One at a time; a new one replaces the last, and it goes
+// by itself after a few seconds. The message is also spoken.
 let undoTimer = null;
 export function offerUndo(text, undo, ms = 8000) {
   let bar = document.getElementById("undo-bar");
+  const dlg = document.querySelector?.("#panel-dialog");
+  const host = dlg?.open ? dlg : document.body;
   if (!bar) {
     bar = document.createElement("div");
     bar.id = "undo-bar";
     bar.className = "undo-bar";
     bar.hidden = true;
     bar.innerHTML = `<span></span><button type="button">Undo</button>`;
-    document.body.append(bar);
+    host?.append(bar);
+  } else if (host && bar.parentNode !== host && typeof host.append === "function") {
+    host.append(bar);
   }
   const hide = () => { clearTimeout(undoTimer); bar.hidden = true; bar.querySelector("button").onclick = null; };
   clearTimeout(undoTimer);
   bar.querySelector("span").textContent = text;
+  let used = false;
   bar.querySelector("button").onclick = async () => {
+    if (used) return;
+    used = true;
     hide();
     try { await undo(); }
     catch (err) { reportError("undo", err); }
@@ -174,6 +182,8 @@ export function initPanel() {
   p.addEventListener("change", (e) => { if (e.target.matches("select, input[type=radio], input[type=checkbox]")) runInput(e); });
   d.addEventListener("click", (e) => { if (e.target === d) closePanel(); });
   d.addEventListener("close", () => {
+    const bar = document.getElementById?.("undo-bar");
+    if (bar && !bar.hidden && d.contains?.(bar)) document.body?.append?.(bar);
     handlers.close?.(); handlers = {};
     const op = opener; opener = null;
     setTimeout(() => returnFocus(op), 0);

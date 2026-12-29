@@ -22,10 +22,13 @@ let note = { msg: "", tone: "" };
 let pendingEmail = "";
 let rerender = () => {};
 let onRestored = () => {};
+let onErased = () => {};
+let erased = false;
 
-export function setAccountHooks({ rerender: r, restored }) {
+export function setAccountHooks({ rerender: r, restored, erased: afterErase }) {
   if (r) rerender = r;
   if (restored) onRestored = restored;
+  if (afterErase) onErased = afterErase;
 }
 
 export function clearAccountNote() { note = { msg: "", tone: "" }; }
@@ -42,9 +45,9 @@ const PRIVACY = `
       <li><strong>What you log yourself</strong>: food, weight, workouts and the day trackers, and your profile if you fill it in (sex, year of birth, height, weight, goal and activity level, used for your targets). Nothing else: no name, phone number, location or contacts.</li>
       <li><strong>Sign-in records</strong> the sign-in service keeps for security: when you signed in, your IP address and kind of browser.</li>
       <li><strong>Who can see it:</strong> only you, through the app; the database refuses your entries to anyone else signed in. The owner, who invited you, runs the database, so they could technically look, and they won't.</li>
-      <li><strong>Where:</strong> on your phone, in a database run by Supabase in Tokyo, Japan, and in a nightly encrypted backup only the owner can open.</li>
+      <li><strong>Where:</strong> on your phone, in a database run by Supabase in Tokyo, Japan, and in any encrypted backups. Only the owner can open those backups.</li>
       <li><strong>No ads, analytics or trackers.</strong></li>
-      <li><strong>Export</strong> your data any time (Export backup, above). <strong>Delete my account</strong> removes you and everything you logged, in every app at once; the encrypted backups that still hold it are replaced over 14 days.</li>
+      <li><strong>Export</strong> your data any time (Export backup, above). <strong>Delete my account</strong> removes your account and its data from all apps on this service. Copies on your devices can remain. Encrypted backups normally expire after 14 days. Delayed backups can extend that window.</li>
     </ul>
   </details>`;
 
@@ -106,7 +109,7 @@ export async function accountSection() {
         <div><dt>Signed in as</dt><dd>${esc(s.session.user.email || "your account")}</dd></div>
         <div><dt>Last synced</dt><dd>${esc(fmt(s.lastSyncedAt))}</dd></div>
       </dl>
-      ${other ? `<p class="hint">The data on this phone was synced with a different account, so it is not sent to this one. Erase it here to start this account on this phone (your other account keeps its copy).</p>` : ""}
+      ${other ? `<p class="hint">The data on this phone was synced with a different account, so it is not sent to this one. Sign back in to the other account to sync first. Erasing this phone loses unsynced edits.</p>` : ""}
       ${s.lastError ? `<p class="hint">Last automatic sync failed: ${esc(s.lastError)}</p>` : ""}
       ${!other && s.owner ? `<p class="hint">Syncs on its own once a day when you open genki. A sync merges: records from both sides are kept, the newer edit wins, and deletes carry over.</p>` : ""}
       ${!other && !s.owner ? `<p class="hint">Sync now once to send this phone's data to your account and turn on the daily sync.</p>` : ""}
@@ -125,50 +128,52 @@ async function run(job) {
   busy = true;
   say("");
   rerender();
-  try { await job(); }
+  try { await job(await db.syncGuard()); }
   catch (e) { say(e.message, "bad"); }
-  finally { busy = false; rerender(); }
+  finally {
+    busy = false;
+    if (erased) { erased = false; onErased(); }
+    rerender();
+  }
 }
 
 // ---------- session ----------
 
-async function refresh(session) {
+async function refresh(guard, previous) {
+  await guard.check();
+  if (guard.session.refreshToken !== previous.refreshToken) return guard.session;
   let next;
-  try { next = await refreshSession(CFG, session); }
+  try { next = await refreshSession(CFG, previous, guard.fetch); }
   catch (e) {
-    // Another tab (or call) may have rotated the refresh token first: its
-    // newer session is good, so use it rather than forget it.
-    const stored = await db.getDevice("accountSession", null);
-    if (stored && stored.refreshToken !== session.refreshToken) return stored;
-    // The sign-in is gone for good (revoked, expired, account deleted): forget it.
-    if (e.status === 400 || e.status === 401 || e.status === 403) await db.delDevice("accountSession");
+    await guard.check();
+    if (guard.session.refreshToken !== previous.refreshToken) return guard.session;
+    if ([400, 401, 403].includes(e.status)) await guard.write({ accountSession: null }, previous.refreshToken);
     throw e;
   }
-  // Keep what another tab did meanwhile: a newer session wins, a sign-out stays.
-  const stored = await db.getDevice("accountSession", null);
-  if (!stored) throw new Error("You are signed out. Sign in again.");
-  if (stored.refreshToken !== session.refreshToken) return stored;
-  await db.setDevice("accountSession", next);
+  if (next.user.id !== previous.user.id) throw new Error("Sign in again before syncing.");
+  await guard.check();
+  if (guard.session.refreshToken !== previous.refreshToken) return guard.session;
+  await guard.write({ accountSession: next }, previous.refreshToken);
   return next;
 }
 
-async function withSession(fn) {
-  let session = await db.getDevice("accountSession", null);
+async function withSession(guard, fn) {
+  await guard.check();
+  let session = guard.session;
   if (!session) throw new Error("You are signed out. Sign in again.");
-  if (needsRefresh(session)) session = await refresh(session);
+  if (needsRefresh(session)) session = await refresh(guard, session);
   try { return await fn(session); }
   catch (e) {
     if (e.status !== 401) throw e;
-    return fn(await refresh(session));
+    return fn(await refresh(guard, session));
   }
 }
 
-async function signedIn(session) {
-  await db.setDevice("accountSession", session);
+async function signedIn(guard, session) {
+  await guard.write({ accountSession: session });
   pendingEmail = "";
-  const owner = await db.getDevice("accountOwner", null);
-  if (owner && owner !== session.user.id) { say("Signed in. This phone's data belongs to another account, so it was not synced.", "good"); return; }
-  await accountSync({ interactive: true, fresh: true });
+  if (guard.owner && guard.owner !== session.user.id) { say("Signed in. This phone's data belongs to another account, so it was not synced.", "good"); return; }
+  await accountSync(guard, { interactive: true, fresh: true });
 }
 
 // ---------- actions ----------
@@ -177,9 +182,9 @@ export function handleAccountSubmit(form) {
   const kind = form.dataset.form;
   if (kind === "account-email") {
     const email = form.elements.email.value.trim().toLowerCase();
-    run(async () => {
+    run(async (guard) => {
       if (!looksLikeEmail(email)) { say("That does not look like an email address.", "bad"); return; }
-      await sendCode(CFG, email);
+      await sendCode(CFG, email, guard.fetch);
       pendingEmail = email;
       say("Code sent. Check your email.", "good");
     });
@@ -187,9 +192,9 @@ export function handleAccountSubmit(form) {
   }
   if (kind === "account-code") {
     const code = form.elements.code.value.replace(/\s/g, "");
-    run(async () => {
+    run(async (guard) => {
       if (!looksLikeCode(code)) { say("The code is 6 digits.", "bad"); return; }
-      await signedIn(await verifyCode(CFG, pendingEmail, code));
+      await signedIn(guard, await verifyCode(CFG, pendingEmail, code, guard.fetch));
     });
     return true;
   }
@@ -197,32 +202,37 @@ export function handleAccountSubmit(form) {
 }
 
 export function handleAccountAct(act) {
-  if (act === "account-resend") { run(async () => { await sendCode(CFG, pendingEmail); say("New code sent.", "good"); }); return true; }
+  if (act === "account-resend") { run(async (guard) => { await sendCode(CFG, pendingEmail, guard.fetch); say("New code sent.", "good"); }); return true; }
   if (act === "account-other") { pendingEmail = ""; say(""); rerender(); return true; }
-  if (act === "account-sync") { run(() => accountSync({ interactive: true })); return true; }
+  if (act === "account-sync") { run(guard => accountSync(guard, { interactive: true })); return true; }
   if (act === "account-erase") { run(eraseForThisAccount); return true; }
   if (act === "account-signout") {
-    run(async () => {
+    run(async (guard) => {
       if (!confirm("Sign out? genki's data stays on this phone, and only this account can sync it again.")) return;
-      const session = await db.getDevice("accountSession", null);
-      const linked = !!session && (await db.getDevice("accountOwner", null)) === session.user.id;
+      const session = guard.session;
+      if (!session) throw new Error("Already signed out. Reload genki.");
+      const linked = guard.owner === session.user.id;
       // Send the latest edits up first, so the account's copy is current
       // before an erase below.
-      let synced = false;
+      let synced;
       if (linked) {
-        try { await accountSync({ interactive: false }); synced = true; }
+        try { synced = await accountSync(guard, { interactive: false }); }
         catch (e) { console.warn("genki: last sync before sign-out failed", e.message); }
       }
-      const current = (await db.getDevice("accountSession", null)) || session;
+      await guard.check();
+      const current = guard.session;
       // Best effort: the sign-in is forgotten here even if the server cannot be reached.
-      if (current) await signOut(CFG, current).catch((e) => console.warn("genki: sign-out did not reach the server", e.message));
-      for (const k of ["accountSession", "accountSyncError", "accountNoticeHidden"]) await db.delDevice(k);
-      const keeps = synced ? "your account keeps its copy"
-        : linked ? "the last sync failed, so edits since your last sync are only on this phone and would be lost"
+      if (current) await signOut(CFG, current, guard.fetch).catch((e) => console.warn("genki: sign-out did not reach the server", e.message));
+      await guard.write({ accountSession: null, accountSyncError: null, accountNoticeHidden: null });
+      const confirmed = await db.dumpAll(guard.era);
+      const changed = synced && diffStores(synced, confirmed, db.KEY_PATHS).length;
+      const keeps = changed ? "changes since the last sync are only on this phone and would be lost"
+        : synced ? "your account keeps its copy"
+        : linked ? "the last sync failed, so unsynced edits would be lost"
         : "this phone's data was never sent to your account, so erasing it loses it";
       // A shared phone: the next person should not be able to read this one's log.
       if (confirm(`Signed out. Also erase genki's data on this phone? Do this if someone else uses this phone: ${keeps}.`)) {
-        await eraseLocal();
+        await eraseLocal(guard, confirmed);
         say("Signed out, and this phone's data erased.", "good");
       } else {
         say("Signed out.", "good");
@@ -234,32 +244,35 @@ export function handleAccountAct(act) {
   return false;
 }
 
-const DEVICE_KEYS = ["syncToken", "syncSha", "lastSyncedAt", "lastSyncError", "syncNoticeHidden", "accountOwner", "accountLastSyncedAt", "accountSyncError", "accountNoticeHidden"];
-
-async function eraseLocal() {
-  const names = await db.storeNames();
-  await db.replaceAll(Object.fromEntries(names.map((n) => [n, []])));
-  try { await db.setMeta("createdAt", new Date().toISOString()); } catch {}
-  for (const k of DEVICE_KEYS) await db.delDevice(k);
-  onRestored();
+async function eraseLocal(guard, confirmed) {
+  // Revoke the device link before touching personal records. Keep the owner
+  // until the clear and marker rotation have both committed.
+  await guard.write({ syncToken: null, syncSha: null, lastSyncedAt: null, lastSyncError: null,
+    syncNoticeHidden: null, accountLastSyncedAt: null, accountSyncError: null, accountNoticeHidden: null });
+  guard.era = await db.eraseLog(guard.era, confirmed);
+  erased = true;
+  await guard.write({ accountOwner: null });
 }
 
-async function eraseForThisAccount() {
-  if (!confirm("Erase all genki data on this phone? It belongs to another account, which keeps its own copy. Then this account's data comes down here.")) return;
-  await eraseLocal();
-  await accountSync({ interactive: true });
+async function eraseForThisAccount(guard) {
+  if (!guard.session || !guard.owner || guard.owner === guard.session.user.id) throw new Error("Reload genki to check the account.");
+  const confirmed = await db.dumpAll(guard.era);
+  if (!confirm("Erase the other account's genki data on this phone? Unsynced edits will be lost. Cancel to sign back in and sync first.")) return;
+  await eraseLocal(guard, confirmed);
+  await accountSync(guard, { interactive: true });
 }
 
-async function deleteMine() {
-  const session = await db.getDevice("accountSession", null);
+async function deleteMine(guard) {
+  const session = guard.session;
   if (!session) throw new Error("You are signed out. Sign in again.");
   if (!confirm(`Delete the account ${session.user.email}? This removes you and everything you logged, in genki and the owner's other apps, from the database. It cannot be undone.`)) return;
-  await withSession((s) => deleteAccount(CFG, s));
+  await withSession(guard, (s) => deleteAccount(CFG, s, guard.fetch));
   // accountOwner stays (the deleted account's id): kept data can then never go
   // up to whoever signs in next, only be erased.
-  for (const k of ["accountSession", "accountLastSyncedAt", "accountSyncError", "accountNoticeHidden"]) await db.delDevice(k);
+  await guard.write({ accountSession: null, accountLastSyncedAt: null, accountSyncError: null, accountNoticeHidden: null });
+  const confirmed = await db.dumpAll(guard.era);
   if (confirm("Your account is deleted. Also erase genki's data on this phone?")) {
-    await eraseLocal();
+    await eraseLocal(guard, confirmed);
     say("Account deleted, and this phone's data erased.", "good");
   } else {
     say("Account deleted. This phone keeps its copy, which no other account can sync.", "good");
@@ -272,34 +285,42 @@ async function deleteMine() {
 // what changed and apply the merge here. A device not linked to any account
 // yet asks before sending its data up (fresh: right after signing in), and a
 // device linked to another account never syncs.
-async function accountSync({ interactive, fresh = false }) {
-  await withSession(async (session) => {
-    const owner = await db.getDevice("accountOwner", null);
+async function accountSync(guard, { interactive, fresh = false }) {
+  let firstSnapshot;
+  return withSession(guard, async (session) => {
+    const owner = guard.owner;
     if (owner && owner !== session.user.id) throw new Error("This phone's data belongs to another account. Erase it in Data & backup > Account to use this one.");
     const now = new Date();
-    const local = await db.dumpAll();
+    // A push can return 401 after linking. Retry only the records agreed
+    // to before the request, even if another tab has since added records.
+    const local = firstSnapshot ?? await db.dumpAll(guard.era);
     if (!owner) {
       if (!interactive) return;
-      const n = recordCount(local) - (local.meta?.length ?? 0);
-      if (n > 0 && !confirm(`Send the genki data on this phone (${n} records) to the account ${session.user.email}? It is merged with anything already there: records from both are kept, and where both have the same one, the newer edit wins.`)) {
+      // Only the automatic first-open timestamp is empty-phone bookkeeping.
+      // The rest includes the profile, workout drafts and deletion history.
+      const n = recordCount(local) + local.deleted.length - local.meta.filter(r => r.key === "createdAt").length;
+      if (n > 0 && !confirm(`Send this phone's genki data to ${session.user.email}? The ${n} ${n === 1 ? "record" : "records"} will merge with the account. Newer edits win and deletions carry over.`)) {
         say(fresh ? "Signed in. Nothing was sent: Sync now when you're ready." : "Sync cancelled. Nothing changed.");
         return;
       }
     }
-    const { merged, pushed } = await cloudSync(CFG, session, local, db.KEY_PATHS);
-    // Another tab may have erased this phone or linked it elsewhere meanwhile.
-    if ((await db.getDevice("accountOwner", null)) !== owner) throw new Error("This phone's account changed while syncing. Nothing here was changed: sync again.");
-    // The account has the merged copy now: link this device before applying it.
-    await db.setDevice("accountOwner", session.user.id);
+    if (!owner) firstSnapshot = local;
+    // The first batch can reach the server even if its reply is lost. Pin
+    // ownership before it leaves and before applying a download-only merge.
+    const link = () => guard.write({ accountOwner: session.user.id });
+    const { merged, pushed, written } = await cloudSync(CFG, session, local, db.KEY_PATHS, guard.fetch, owner ? undefined : link);
+    if (guard.owner) await guard.check();
+    else await link();
+    if (written !== pushed) throw new Error("Your account could not save every record. Keep this phone's data and sync again.");
     let applied, skipped;
-    try { ({ applied, skipped } = await db.applyChanges(diffStores(local, merged, db.KEY_PATHS))); }
+    try { ({ applied, skipped } = await db.applyChanges(diffStores(local, merged, db.KEY_PATHS), guard.era)); }
     catch (e) { throw new Error(`Saved to your account, but this phone could not be updated: ${e.message} Sync again to finish.`); }
     if (applied) onRestored();
     // A record edited while syncing stays as it is here; the next open sends it.
-    if (!skipped) await db.setDevice("accountLastSyncedAt", now.toISOString());
-    await db.delDevice("accountSyncError");
+    await guard.write({ accountSyncError: null, ...(!skipped && { accountLastSyncedAt: now.toISOString() }) });
     const parts = [pushed ? `${pushed} sent` : "", applied ? `${applied} updated from your account` : ""].filter(Boolean);
     say(`${fresh ? "Signed in and synced." : "Synced."}${parts.length ? ` ${parts.join(", ")}.` : ""}${skipped ? " Some records changed while syncing; they go out on the next sync." : ""}`, "good");
+    return merged;
   });
 }
 
@@ -307,17 +328,18 @@ async function accountSync({ interactive, fresh = false }) {
 // failure is kept to show in the Account section and on Today, never thrown.
 export async function accountAutoSync(now = new Date()) {
   if (!accountsOn() || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
+  let guard;
   try {
-    const session = await db.getDevice("accountSession", null);
-    const owner = await db.getDevice("accountOwner", null);
-    if (!session || owner !== session.user.id || !syncDue(await db.getDevice("accountLastSyncedAt", null), now)) return;
+    guard = await db.syncGuard();
+    if (!guard.session || guard.owner !== guard.session.user.id || !syncDue(await db.getDevice("accountLastSyncedAt", null), now)) return;
     if (busy) return;
     busy = true;
-    try { await accountSync({ interactive: false }); }
+    try { await accountSync(guard, { interactive: false }); }
     finally { busy = false; }
   } catch (e) {
-    try { await db.setDevice("accountSyncError", e.message); await db.delDevice("accountNoticeHidden"); }
-    catch (e2) { console.warn("genki: account sync failed and its error could not be saved", e, e2); }
+    if (!guard) { console.warn("genki: account storage unavailable", e); return; }
+    try { await guard.write({ accountSyncError: e.message, accountNoticeHidden: null }); }
+    catch { /* A stale operation must leave the next person's status alone. */ }
   }
   note = { msg: "", tone: "" };
   try { await rerender(); } catch (e) { console.warn("genki: could not redraw after the account sync", e); }
@@ -337,10 +359,11 @@ export async function acceptSignInLink(hash) {
   if (busy) return true;
   busy = true;
   try {
-    const session = await sessionFromLink(CFG, params);
+    const guard = await db.syncGuard();
+    const session = await sessionFromLink(CFG, params, guard.fetch);
     // Anyone invited can send a link that signs in to their own account, so ask.
     if (!confirm(`Sign in to genki as ${session.user.email}?`)) { say("Not signed in."); return true; }
-    await signedIn(session);
+    await signedIn(guard, session);
   }
   catch (e) { say(e.message, "bad"); }
   finally { busy = false; }

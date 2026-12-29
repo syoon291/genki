@@ -8,7 +8,7 @@ const scope = "https://example.test/projects/genki/";
 const urlFor = (req) => new URL(typeof req === "string" ? req : req.url, scope).href;
 const offline = async () => { throw new TypeError("offline"); };
 
-function loadSw(fetchImpl = offline) {
+function loadSw(fetchImpl = offline, tableFetch = offline) {
   const listeners = {};
   const stores = new Map();
   const addedRequests = [];
@@ -19,7 +19,15 @@ function loadSw(fetchImpl = offline) {
       const entries = stores.get(name);
       return {
         // Record the install list. Tests seed only the responses still available offline.
-        async addAll(reqs) { installed = name; addedRequests.push(...reqs); },
+        async addAll(reqs) {
+          if (reqs.some(req => req.url.includes("foods/"))) {
+            const batch = await Promise.all(reqs.map(tableFetch));
+            reqs.forEach((req, i) => entries.set(urlFor(req), batch[i]));
+            return;
+          }
+          installed = name;
+          addedRequests.push(...reqs);
+        },
         async put(req, res) { entries.set(urlFor(req), res); },
         async match(req, { ignoreSearch } = {}) {
           const key = (url) => ignoreSearch ? url.split("?")[0] : url;
@@ -66,7 +74,7 @@ function loadSw(fetchImpl = offline) {
     caches,
     fetch: fetchImpl,
     URL,
-    Request: SwRequest,
+    Request: SwRequest, AbortController,
     Response,
     Promise,
     setTimeout: fakeSetTimeout,
@@ -99,11 +107,44 @@ function loadSw(fetchImpl = offline) {
   };
 }
 
-test("install precaches shell with cache:'reload' and leaves foods/*.json to on-demand runtime caching", async () => {
+test("both food lists are available on the first offline search after a fresh install", async () => {
+  const sw = loadSw(offline, async (req) => {
+    assert.equal(req.cache, "no-cache");
+    assert.ok(req.url.startsWith(scope));
+    return new Response(req.url);
+  });
+  await sw.install();
+  await sw.activate();
+  for (const path of ["foods/jp.json", "foods/us.json"]) {
+    const { response, wait } = sw.fetchEvent(path);
+    assert.equal(await (await response).text(), urlFor(path));
+    await wait;
+  }
+});
+
+test("a stuck optional cache cannot hold up the worker installation", async () => {
+  const requests = [];
+  const sw = loadSw(offline, req => {
+    requests.push(req);
+    return new Promise(() => {}); // Simulate a cache that ignores abort.
+  });
+  const installing = sw.install();
+  await new Promise(resolve => setImmediate(resolve));
+  const deadline = sw.timers.find(t => t.ms === 5000);
+  assert.equal(requests.length, 2);
+  assert.ok(deadline);
+  deadline.fn();
+  await installing;
+  assert.ok(requests.every(req => req.signal.aborted));
+  assert.ok(deadline.cleared);
+  await sw.activate();
+});
+
+test("the required shell installs with reload even when food downloads fail", async () => {
   const sw = loadSw();
   const name = await sw.install();
   assert.match(name, /^genki-v[1-9]\d*$/);
-  assert.ok(Number(name.slice("genki-v".length)) > 14, "replace the shared-origin v14 worker");
+  assert.ok(Number(name.slice("genki-v".length)) > 15, "replace the on-demand-only v15 worker");
   assert.ok(sw.addedRequests.length > 0);
   for (const r of sw.addedRequests) {
     assert.ok(r instanceof Request);
