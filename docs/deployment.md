@@ -19,13 +19,13 @@ A merge to `main` is the release: the deploy job publishes that artifact and the
 
 ## How updates reach the phone
 
-The service worker (`sw.js`) caches the app shell in `genki-v15` on install. Other Pages apps share the origin's cache storage. Genki reads and writes only its current cache. On activation it removes only earlier numbered Genki caches, leaving newer versions, similar names and other apps' caches intact.
+The service worker (`sw.js`) caches the app shell in `genki-v16` on install. Other Pages apps share the origin's cache storage. Genki reads and writes only its current cache. On activation it removes only earlier numbered Genki caches, leaving newer versions, similar names and other apps' caches intact.
 
 The worker handles GET requests under its registration scope **network first**. It revalidates past Pages' HTTP cache and saves responses with status 200. Sibling sites, sync requests and barcode lookups bypass the worker.
 
 - After 2.5 seconds it serves a cached copy if available. Otherwise it keeps waiting for the network. A late response can still refresh the cache.
 - Offline, an uncached navigation falls back to the current shell's `index.html`. If that is missing, or another file has no cached copy, the request fails with a network error.
-- Food tables load on demand. After a cache change, reload the app online to clear any tables held in memory, then open **Add food** and let both tables finish loading before going offline.
+- After caching the required shell, the worker gives the two food tables five seconds to download. If the download fails, the app still installs. Open **Add food** online to retry. Saved foods remain searchable without the tables.
 - The installed app picks up ordinary updates when it opens online. Increase the cache version in `sw.js` when old files must be dropped, for example after removing or renaming a shell file.
 
 User data is in each device's IndexedDB and is untouched by deploys. A store change ships with an upgrade step (see [data-flow.md](data-flow.md#store)), which runs the first time the new code opens.

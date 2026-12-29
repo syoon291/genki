@@ -23,7 +23,7 @@ Weigh-ins live on the Today tab, below the daily tip: a weight card with the 7-d
 
 A weigh-in is one weight in kg for one local day (store `weighIns`, keyed by the day; shape in [data-flow.md](data-flow.md#store)). There is at most one per day: logging a day that has one replaces it. Weights must be 30-300 kg (the profile's bounds), rounded to 0.1 kg; days in the future are refused. lb is shown beside kg.
 
-- **Log weight** (card and history): a day (today by default) and a weight, side by side with a wider gap between the fields. Opened on a day that has one, it edits it and offers Delete, which asks to confirm (naming the day and weight) first; moving it to another day replaces that day's.
+- **Log weight** (card and history): a day (today by default) and a weight, side by side with a wider gap between the fields. Opened on a day that has one, it edits it and offers Delete, which asks to confirm (naming the day and weight) first and then offers an Undo bar (`offerUndo`) that restores the weigh-in (unless that day was re-logged), re-syncs the profile's 7-day average, and refreshes History if still open; moving it to another day replaces that day's.
 - **History**: every weigh-in, newest first, with the 7-day average on that day. Tap one to edit or delete it.
 - Saving or deleting a weigh-in tells screen readers the new 7-day average ([frontend.md](frontend.md#screen-reader-announcements)).
 
@@ -43,7 +43,9 @@ From the empty card or the history sheet. One `date,weight_kg` row per line, for
 
 ## MyFitnessPal weights
 
-The MyFitnessPal import (Data & backup sheet) brings weights from the export's Measurement-Summary file: lb converted to kg, and only on days with no weigh-in, so it never replaces one. Details in [nutrition.md](nutrition.md#myfitnesspal-import). `syncProfileWeight` is exported from `weight-view.js` so that import can update the profile weight afterwards.
+The MyFitnessPal import (Data & backup sheet) brings weights from the export's Measurement-Summary file: lb converted to kg, and only on days with no weigh-in, so it never replaces one. Details in [nutrition.md](nutrition.md#myfitnesspal-import). `weightImportRows` calculates the new profile weight for both CSV imports, counting a replaced date once. The profile and imported data commit together.
+
+Moving a weigh-in or body scan saves the replacement and deletes the old key in one transaction. A changed original or storage failure leaves the original in place.
 
 ## Profile weight
 
@@ -56,5 +58,5 @@ A body scan is one InBody-style body composition printout (store `bodyScans`, ve
 - **Kept apart from the weigh-ins.** A scan's weight is taken in clothes and at any time of day, so it is never written to `weighIns`, the 7-day average, the chart or the profile weight. The card instead says how far the scan read above that day's morning weigh-in, when there is one.
 - **What it records**: weight, skeletal muscle mass, body fat mass, percent body fat, visceral fat area (cm²), basal metabolic rate (kcal), lean body mass and ECW/TBW. Only the weight is required; a box left empty is stored as null. Masses are typed in lb or kg (the printout's unit, remembered per device in meta `scanUnit`) and stored in kg with 3 decimals so a typed lb value reads back exactly.
 - **One per day and time**: the id is `scan-<date>` or `scan-<date>T<HH:MM>`; saving onto an existing one asks before replacing it.
-- **The card**: the latest scan's muscle, body fat % and fat mass in large type, then the other fields, each with its change since the previous scan. A change is green when it moves the good way (more muscle or lean mass, less fat, body fat % or visceral fat); weight, BMR and ECW/TBW are never coloured. Add scan, and All scans (newest first; tap one to edit or delete it, delete asks to confirm).
+- **The card**: the latest scan's muscle, body fat % and fat mass in large type, then the other fields, each with its change since the previous scan. A change is green when it moves the good way (more muscle or lean mass, less fat, body fat % or visceral fat); weight, BMR and ECW/TBW are never coloured. Add scan, and All scans (newest first; tap one to edit or delete it; delete asks to confirm and offers an Undo bar that restores the scan and refreshes History if still open).
 - Saving tells screen readers the muscle and body fat % and their change.

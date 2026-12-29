@@ -38,7 +38,7 @@ A view's re-render replaces its HTML, so a change in the view would go unspoken.
 | A set ticked done or undone; a session finished | The exercise, set number, weight × reps and rest; or the session's sets and new PRs (`setMessage`, `sessionSavedMessage` in `workouts.js`) |
 | Sets added to the workout day log (Add, "3x10", Add set); a set or exercise changed or removed | The exercise, sets added, weight × reps and the day's set count (`logAddedMessage` in `workouts.js`); or what was changed |
 
-`offerUndo(text, undo, ms = 8000)` in `ui.js` shows one fixed bar (`#undo-bar`, created on first use, above the tab bar) with the text and an Undo button, and announces the text through the same live region. It is offered after removing a food entry or deleting a set in the day log or a plan session.
+`offerUndo(text, undo, ms = 8000)` in `ui.js` shows one fixed bar (`#undo-bar`, created on first use, above the tab bar) with the text and an Undo button, and announces the text through the same live region. It follows an open dialog so Undo remains reachable. Closing the dialog returns the bar to the page. Repeated taps on one Undo run the restore once. Restoring a set or exercise preserves unrelated sets logged since deletion.
 
 Saving a my meal says its name and how many foods it holds. Status lines inside sheets (`role="status"`) already speak their own messages (import results, form problems), so they are not repeated here.
 
@@ -51,7 +51,7 @@ Saving a my meal says its name and how many foods it holds. Status lines inside 
 The header's download button opens a `<dialog>` (a bottom sheet on a phone, centered from 640px wide). It shows how many records are stored and when the last export and import happened, and has these actions:
 
 - **Export backup (JSON)** records the export time, then downloads `genki-backup-<date>.json` with every store's records.
-- **Import backup...** picks a file, validates it (see [data-flow.md](data-flow.md#backup-file)), shows the error in the sheet if it is not a valid backup, otherwise asks for confirmation and merges the backup into the stored data (newer edit wins; nothing is replaced).
+- **Import backup...** picks a file, validates it (see [data-flow.md](data-flow.md#backup-file)), shows the error in the sheet if it is not a valid backup, otherwise asks for confirmation and merges the backup into the stored data. Newer edits win. The prompt counts any deletion markers and warns that they can remove older records here. A local edit during confirmation cancels the import.
 - **Account** (only once accounts are set up, [accounts.md](accounts.md)): the privacy note and sign-in by emailed code, then Sync now, Sign out and Delete my account.
 - **Workout plans & programs** closes the sheet and opens the Workouts tab on Plans & programs ([workouts.md](workouts.md#plans--programs)).
 - **Import MyFitnessPal...** picks one or more CSV files from a MyFitnessPal export, asks for confirmation with what it will add, then adds the meals, my foods and weigh-ins, and fills in fiber, sugar and sodium on meals and my foods an earlier import added without them (see [nutrition.md](nutrition.md#myfitnesspal-import)). The result or the reason nothing changed shows in the sheet's status line.

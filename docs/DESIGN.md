@@ -19,18 +19,20 @@ All four modes (Light, Dark, Light High-Contrast, Dark High-Contrast) are checke
 ## 2. Typography & Tabular Numerals
 
 - **Font stack:** `-apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, sans-serif`.
-- **Tabular numerals:** `font-variant-numeric: tabular-nums` on every weight (`lb`/`kg`), calorie/macro readout, set/rep row, rest timer countdown, fasting clock, and split table.
+- **Tabular numerals:** `font-variant-numeric: tabular-nums` on every weight (`lb`/`kg`), calorie/macro readout, set/rep row, rest timer countdown and split table.
 - **Input floor:** `>= 16px` (`17px` in `.lift-in input`) so iOS Safari never auto-zooms while logging sets or meals.
 
 ## 3. Native iOS Chrome, Sheets & Motion
 
 - **Floating 4-Tab Capsule:** Translucent Liquid Glass pill bar with active `--accent-soft` capsule highlight and `>= 44px` tap targets.
-- **Dynamic-Island-Style Floating Rest Timer & Undo Bar:** Pill-radius overlays floating cleanly above the tab capsule with spring entrance animation (`--spring-sheet`).
+- **Rest Timer & Undo Bar:** Both float above the tab capsule. Inside an open dialog, Undo sits 16px above the bottom safe area so it stays reachable.
+- **Paired fields:** Keep a 12px gap between columns. Align fields at the top when a hint is present and at the bottom otherwise.
 - **Bottom Sheets (`#data-dialog`, `#panel-dialog`):** `28px` top radii, centered grabber pill, `@starting-style` + `transition-behavior: allow-discrete` spring slide-up/down, and blurred backdrop.
 - **View Transitions & Springs:** `document.startViewTransition()` on tab switches with pinned header and tab bar; CSS `linear()` springs (`--spring-snappy`) on buttons, drop-set chevrons, and tap feedback; complete `@media (prefers-reduced-motion: reduce)` disablement.
 
 ## 4. Layout & Domain Guardrails
 
 - **Never alter Today or Settings layout structure without explicit owner approval.**
+- Clip the daily reminder’s decorative contours to the card and anchor them to its right edge to prevent horizontal overflow at 320px.
 - Keep `genki` 100% free of in-app AI (reviews run offline via `/genki-review`).
 - Never hand-edit `foods/*.json`; strict CSP (`script-src 'self'`).

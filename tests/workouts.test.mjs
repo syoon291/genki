@@ -146,6 +146,18 @@ test("fromLiftlog reads Liftlog's stored state and drops bad rows", () => {
   assert.equal(d.sessions[0].minutes, 50);
 });
 
+test("Liftlog v1 stores kg even when its display unit is lb", () => {
+  for (const unit of ["kg", "lb", undefined]) {
+    const lift = { v: 1, unit, sessions: [{ id: "s1", date: at(0), day: "Test", sets: [
+      set("bench", 60, 8), set("bench", 0, 8), set("bench", 27.22, 5),
+    ] }] };
+    const { sessions } = L.fromLiftlog(lift);
+    assert.deepEqual(sessions[0].sets.map(s => s.w), [132.28, 0, 60.01]);
+    assert.equal(lift.sessions[0].sets[0].w, 60);
+    assert.deepEqual(L.newSessions(sessions, L.fromLiftlog(lift).sessions), []);
+  }
+});
+
 test("fromLiftlog refuses what is not Liftlog data", () => {
   for (const raw of [null, "", "{", "[]", JSON.stringify({ v: 2, sessions: [] }), JSON.stringify({ v: 1 }), JSON.stringify({ app: "genki" })]) assert.equal(L.fromLiftlog(raw), null, String(raw));
   // A bad plan or rotation index falls back safely.

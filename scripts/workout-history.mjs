@@ -177,7 +177,7 @@ export function convertHistory(log, aliases = { exercises: [] }) {
   }
   const used = new Set(sessions.flatMap((s) => s.sets.map((x) => x.exId)));
   return {
-    file: { genki: HISTORY_KIND, v: 1, unit: "lb", exercises: Object.values(exercises).filter((e) => used.has(e.id)), sessions },
+    file: { genki: HISTORY_KIND, v: 1, unit: "lb", storedUnit: "lb", exercises: Object.values(exercises).filter((e) => used.has(e.id)), sessions },
     stats: { ...stats, exercises: used.size },
   };
 }

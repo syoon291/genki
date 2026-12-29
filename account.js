@@ -14,6 +14,7 @@
 // - Tokens are passed in by the caller and only ever go into headers: never a
 //   URL, a message or a log.
 import { mergeStores, editedMs, tombstoneId, TOMBSTONES } from "./merge.js";
+import { validKey, validRecord } from "./backup.js";
 
 const TIMEOUT_MS = 30000;
 const PAGE = 1000;      // the backend's max rows per answer
@@ -166,19 +167,33 @@ export function storesToRows(stores, keyPaths) {
 export function rowsToStores(rows, keyPaths) {
   const out = {};
   for (const name of Object.keys(keyPaths)) out[name] = [];
+  const seen = new Set();
+  const invalid = () => new AccountError("An account record is incomplete or invalid. Keep this phone's data and check the account before syncing again.");
   for (const row of rows) {
-    if (!row || !hasStore(keyPaths, row.store)) continue;
-    const kp = keyPaths[row.store];
+    if (!row || typeof row.store !== "string" || !row.store) throw invalid();
+    if (!hasStore(keyPaths, row.store)) continue;
+    // Skipping a corrupt known row would let this phone upload over it or
+    // make a last sync appear safe. Check the envelope and the content.
+    const { store, data, edited_at } = row;
+    if (typeof row.key !== "string") throw invalid();
+    const id = rowId(store, row.key);
+    let key;
+    try { key = JSON.parse(row.key); } catch { throw invalid(); }
+    if (!validKey(key) || row.key !== JSON.stringify(key) || seen.has(id) || typeof row.deleted !== "boolean"
+      || typeof edited_at !== "string" || !Number.isFinite(Date.parse(edited_at))) throw invalid();
+    seen.add(id);
     if (!row.deleted) {
-      // A record without its key (malformed, or from a newer genki) is left out.
-      if (row.data && typeof row.data === "object" && !Array.isArray(row.data) && row.data[kp] != null && row.data[kp] !== "") out[row.store].push(row.data);
+      if (data?.[keyPaths[store]] !== key || !validRecord(store, data)) throw invalid();
+      out[store].push(data);
       continue;
     }
-    let key;
-    try { key = JSON.parse(row.key); } catch { continue; }
-    const d = row.data && typeof row.data === "object" && !Array.isArray(row.data) ? row.data : {};
-    const id = tombstoneId(row.store, key);
-    out[TOMBSTONES].push({ ...d, id, store: row.store, key, at: d.at || row.edited_at });
+    // Older tools could write a bare deletion. A supplied tombstone must
+    // identify exactly the record the server says was deleted.
+    const tombId = tombstoneId(store, key);
+    const t = data === null ? { id: tombId, store, key, at: edited_at } : data;
+    if (t?.id !== tombId || t.store !== store || t.key !== key
+      || !(Number.isFinite(t.at) || typeof t.at === "string" && Number.isFinite(Date.parse(t.at)))) throw invalid();
+    out[TOMBSTONES].push(t);
   }
   return out;
 }
@@ -188,8 +203,12 @@ export function rowsToPush(merged, remote) {
   const out = [];
   for (const [id, row] of merged) {
     const r = remote.get(id);
-    if (r && r.deleted === row.deleted && ms(r.edited_at) === ms(row.edited_at) && stableJson(r.data ?? null) === stableJson(row.data ?? null)) continue;
-    out.push(row);
+    // The earliest first-open date wins even if its edit stamp is older.
+    // Preserve the server's newer stamp so it can accept that fact once.
+    const firstOpen = row.store === "meta" && row.key === '"createdAt"' && !row.deleted && r && !r.deleted;
+    const send = firstOpen && ms(r.edited_at) > ms(row.edited_at) ? { ...row, edited_at: r.edited_at } : row;
+    if (r && r.deleted === send.deleted && ms(r.edited_at) === ms(send.edited_at) && stableJson(r.data ?? null) === stableJson(send.data ?? null)) continue;
+    out.push(send);
   }
   return out;
 }
@@ -213,8 +232,10 @@ export async function pullRows(cfg, session, fetchFn = fetch) {
 export async function pushRows(cfg, session, rows, fetchFn = fetch) {
   let written = 0;
   for (let i = 0; i < rows.length; i += PUSH_BATCH) {
-    const n = await call(cfg, fetchFn, "/rest/v1/rpc/push", { method: "POST", token: session.accessToken, profile: SCHEMA, body: { rows: rows.slice(i, i + PUSH_BATCH) } });
-    written += Number(n) || 0;
+    const batch = rows.slice(i, i + PUSH_BATCH);
+    const n = await call(cfg, fetchFn, "/rest/v1/rpc/push", { method: "POST", token: session.accessToken, profile: SCHEMA, body: { rows: batch } });
+    if (!Number.isInteger(n) || n < 0 || n > batch.length) throw new AccountError("Your account did not confirm how many records were saved. Sync again.");
+    written += n;
   }
   return written;
 }
@@ -222,11 +243,12 @@ export async function pushRows(cfg, session, rows, fetchFn = fetch) {
 // One sync: pull, merge with `local` (this device's dump), upload what the
 // merge changed. Returns the merged stores (for the caller to apply here),
 // how many rows came down and how many went up.
-export async function cloudSync(cfg, session, local, keyPaths, fetchFn = fetch) {
+export async function cloudSync(cfg, session, local, keyPaths, fetchFn = fetch, beforeUpload) {
   const remoteRows = await pullRows(cfg, session, fetchFn);
   const merged = mergeStores(local, rowsToStores(remoteRows, keyPaths), keyPaths);
   const remote = new Map(remoteRows.map((r) => [rowId(r.store, r.key), r]));
   const push = rowsToPush(storesToRows(merged, keyPaths), remote);
+  if (push.length && beforeUpload) await beforeUpload();
   const written = push.length ? await pushRows(cfg, session, push, fetchFn) : 0;
   return { merged, pulled: remoteRows.length, pushed: push.length, written };
 }

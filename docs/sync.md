@@ -30,6 +30,8 @@ The owner pastes a fine-grained GitHub token (repository access: genki-data only
 - **Daily sync**: on open, a linked device with a token syncs once per local day (`syncDue`), quietly. A failure is shown in the Sync section ("Last automatic sync failed: ...") and, so it is not missed, as a "Sync failed" notice at the top of the Today tab (`syncErrorNotice` in sync-view.js) with an Open Sync button and a dismiss X. Dismissing sets the device key `syncNoticeHidden`; the next automatic failure clears it, so a new failure shows again. Both are cleared by the next good sync.
 - The commit message is `genki sync <ISO time>`.
 
+The account and GitHub paths use the same [device checks](accounts.md). Each request and status update checks the current identity and link. A request already sent to GitHub may complete. Applying the result also checks the [local erase marker](data-flow.md#local-erase-marker) in the transaction that writes the records. A link removed by a shared-device erase stays disconnected.
+
 ## How the merge decides
 
 Records are matched by their store key (an entry's `id`, a weigh-in's `date`, a meta `key`, ...):
@@ -44,7 +46,7 @@ Applying on the device: `diffStores` lists what the merged copy changes against 
 
 ## Restore
 
-**Restore from genki-data...** fetches `app/latest.json` (the raw media type, so files over 1 MB work), validates it with `parseBackup`, asks for confirmation with the copy's date and record count, then replaces the stored data exactly as a file import does (`replaceAll`); nothing is merged. With merging sync, restore is only needed to start a device over from the copy. Afterwards the device is linked to that version.
+**Restore from genki-data...** fetches `app/latest.json` (the raw media type, so files over 1 MB work), validates it with `parseBackup`, asks for confirmation with the copy's date and record count, then replaces the stores named by that copy (`replaceAll`) and resets tombstones. The local erase marker is preserved. Restore compares the local log with the snapshot from before confirmation inside the replacement transaction. A concurrent edit cancels the restore before any store is cleared. Importing a JSON file from the device instead merges the records. With merging sync, restore is only needed to start a device over from the copy. Afterwards the device is linked to that version.
 
 ## Content Security Policy
 

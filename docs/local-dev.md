@@ -48,4 +48,4 @@ Two fast stacks, both in the manifest and both run by CI on every PR:
 - Public repo: test fixtures use made-up values only, never the owner's real data.
 - When updating backup or display code, round-trip a synthetic older export with day and fast records. Preserve those records even though Today no longer offers water or fasting controls; check displayed units independently of the stored numbers.
 - A new file the app loads must go in three places: the `SHELL` list in `sw.js`, the copy step in the Pages workflow, and (if it is a module) the `MODULES` list in `scripts/check.mjs`. The check catches the first two.
-- The food tables are fetched on first use of the add-food sheet; on a fresh origin that is about 1 MB (about 200 KB compressed on Pages).
+- The worker attempts the food tables as an optional batch during install. The add-food sheet retries on first use. A fresh download is about 1 MB (about 200 KB compressed on Pages).

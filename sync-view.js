@@ -77,7 +77,7 @@ async function run(job) {
   busy = true;
   say("");
   rerender();
-  try { await job(); }
+  try { await job(await db.syncGuard()); }
   catch (e) { say(e.message, "bad"); }
   finally { busy = false; rerender(); }
 }
@@ -88,15 +88,13 @@ export function handleSyncSubmit(form) {
   const token = input.value.trim();
   if (busy) return true;
   input.value = "";
-  run(async () => {
+  run(async (guard) => {
     if (!looksLikeToken(token)) { say("That does not look like a fine-grained GitHub token (github_pat_…). Classic ghp_ tokens are not accepted.", "bad"); return; }
-    const access = await checkAccess(token);
+    const access = await checkAccess(token, guard.fetch);
     if (!access.private) { say("genki-data is not a private repo. Make it private before syncing to it.", "bad"); return; }
-    await db.setDevice("syncToken", token);
-    await db.delDevice("syncSha");
-    await db.delDevice("lastSyncError");
+    await guard.write({ syncToken: token, syncSha: null, lastSyncError: null });
     let remote;
-    try { remote = await fetchRemote(token); }
+    try { remote = await fetchRemote(token, guard.fetch); }
     catch (e) { say(`Token saved, but could not read genki-data yet: ${e.message}`, "bad"); return; }
     say(remote ? "Token saved. genki-data already has a backup: sync now to merge it with the data on this device." : "Token saved. Sync now to make the first copy.", "good");
   });
@@ -104,12 +102,12 @@ export function handleSyncSubmit(form) {
 }
 
 export function handleSyncAct(act) {
-  if (act === "sync-now") { run(() => syncNow({ interactive: true })); return true; }
+  if (act === "sync-now") { run(guard => syncNow(guard, { interactive: true })); return true; }
   if (act === "sync-restore") { run(restore); return true; }
   if (act === "sync-forget") {
-    run(async () => {
+    run(async (guard) => {
       if (!confirm("Remove the GitHub token from this device? The copy in genki-data stays.")) return;
-      for (const k of ["syncToken", "syncSha", "lastSyncedAt", "lastSyncError", "syncNoticeHidden"]) await db.delDevice(k);
+      await guard.write({ syncToken: null, syncSha: null, lastSyncedAt: null, lastSyncError: null, syncNoticeHidden: null });
       say("Token removed.", "good");
     });
     return true;
@@ -127,12 +125,12 @@ function summary(backup) {
 // write the merged copy back and apply it here. A device that is not linked
 // yet (never synced or restored here) asks before merging into a file already
 // there, so a fresh phone never touches the real copy unasked.
-async function syncNow({ interactive }) {
-  const token = await db.getDevice("syncToken", null);
+async function syncNow(guard, { interactive }) {
+  const token = guard.token;
   if (!token) throw new Error("No token saved.");
   if (!(await db.getDevice("syncSha", null))) {
     if (!interactive) return;
-    const remote = await fetchRemote(token);
+    const remote = await fetchRemote(token, guard.fetch);
     if (remote) {
       const parsed = parseBackup(remote.text, await db.storeNames(), db.KEY_PATHS);
       const what = parsed.ok ? (({ total, when }) => `${when} (${total} records)`)(summary(parsed.backup)) : "";
@@ -141,7 +139,7 @@ async function syncNow({ interactive }) {
   }
   const now = new Date();
   const names = await db.storeNames();
-  const local = await db.dumpAll();
+  const local = await db.dumpAll(guard.era);
   let merged = local;
   const { sha } = await mergeSync(token, (remote) => {
     merged = local;
@@ -152,12 +150,12 @@ async function syncNow({ interactive }) {
       merged = mergeStores(local, parsed.backup.stores, db.KEY_PATHS);
     }
     return JSON.stringify(buildBackup(merged, now), null, 2);
-  }, { message: `genki sync ${now.toISOString()}` });
+  }, { fetchFn: guard.fetch, message: `genki sync ${now.toISOString()}` });
   // genki-data has the merged copy now: record its version before applying it here.
-  await db.setDevice("syncSha", sha);
+  await guard.write({ syncSha: sha });
   let applied, skipped;
   try {
-    ({ applied, skipped } = await db.applyChanges(diffStores(local, merged, db.KEY_PATHS)));
+    ({ applied, skipped } = await db.applyChanges(diffStores(local, merged, db.KEY_PATHS), guard.era));
   } catch (e) {
     // Not marked synced, so the next open syncs again and applies the merge.
     throw new Error(`Saved to genki-data, but this device could not be updated: ${e.message} Sync again to finish.`);
@@ -165,29 +163,29 @@ async function syncNow({ interactive }) {
   if (applied) onRestored();
   // A record edited while syncing was left as it is here; leave the device
   // unmarked so the next open syncs again and sends that edit out.
-  if (!skipped) await db.setDevice("lastSyncedAt", now.toISOString());
-  await db.delDevice("lastSyncError");
+  await guard.write({ lastSyncError: null, ...(!skipped && { lastSyncedAt: now.toISOString() }) });
   const n = `${applied} ${applied === 1 ? "record" : "records"}`;
   say(`Synced.${applied ? ` ${n} updated from genki-data.` : ""}${skipped ? " Some records changed while syncing; they go out on the next sync." : ""}`, "good");
 }
 
-async function restore() {
-  const token = await db.getDevice("syncToken", null);
+async function restore(guard) {
+  const token = guard.token;
   if (!token) throw new Error("No token saved.");
-  const remote = await fetchRemote(token);
+  const remote = await fetchRemote(token, guard.fetch);
   if (!remote) { say("genki-data has no backup yet. Sync now to make the first copy.", "bad"); return; }
+  await guard.check();
   const parsed = parseBackup(remote.text, await db.storeNames(), db.KEY_PATHS);
   if (!parsed.ok) { say(`The copy in genki-data cannot be used: ${parsed.error}`, "bad"); return; }
   const { total, when } = summary(parsed.backup);
+  const confirmed = await db.dumpAll(guard.era);
   if (!confirm(`Replace the data on this device with the genki-data backup${when} (${total} records)? This cannot be undone.`)) { say("Restore cancelled. Nothing changed."); return; }
-  await db.replaceAll(parsed.backup.stores);
+  await guard.check();
+  await db.replaceAll(parsed.backup.stores, guard.era, confirmed);
   // The data is replaced from here on: show it even if the sync state cannot be saved.
   onRestored();
   try { await db.setMeta("lastImportAt", new Date().toISOString()); } catch (e) { console.warn("genki: could not record the import time", e); }
   try {
-    await db.setDevice("syncSha", remote.sha);
-    await db.setDevice("lastSyncedAt", new Date().toISOString());
-    await db.delDevice("lastSyncError");
+    await guard.write({ syncSha: remote.sha, lastSyncedAt: new Date().toISOString(), lastSyncError: null });
   } catch (e) {
     say(`Restored ${total} records, but could not save the sync state: ${e.message}`, "bad");
     return;
@@ -226,17 +224,19 @@ export async function hideSyncNotice() {
 // A failure is kept to show in the Sync section and on Today, never thrown.
 export async function autoSync(now = new Date()) {
   if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+  let guard;
   try {
-    const token = await db.getDevice("syncToken", null);
+    guard = await db.syncGuard();
     const sha = await db.getDevice("syncSha", null);
-    if (!token || !sha || !syncDue(await db.getDevice("lastSyncedAt", null), now)) return;
+    if (!guard.token || !sha || !syncDue(await db.getDevice("lastSyncedAt", null), now)) return;
     if (busy) return;
     busy = true;
-    try { await syncNow({ interactive: false }); }
+    try { await syncNow(guard, { interactive: false }); }
     finally { busy = false; }
   } catch (e) {
-    try { await db.setDevice("lastSyncError", e.message); await db.delDevice("syncNoticeHidden"); }
-    catch (e2) { console.warn("genki: auto-sync failed and its error could not be saved", e, e2); }
+    if (!guard) { console.warn("genki: sync storage unavailable", e); return; }
+    try { await guard.write({ lastSyncError: e.message, syncNoticeHidden: null }); }
+    catch { /* A late callback must not restore status for a removed link. */ }
   }
   note = { msg: "", tone: "" };
   try { await rerender(); } catch (e) { console.warn("genki: could not redraw after the sync", e); }

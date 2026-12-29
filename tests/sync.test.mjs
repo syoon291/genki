@@ -1,6 +1,7 @@
 // Sync against a mocked GitHub: no network, and only made-up tokens and data.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { foodEntry } from "./fixtures.mjs";
 import { REPO, PATH, checkAccess, remoteSha, fetchRemote, pushFile, mergeSync, syncDue, looksLikeToken, toBase64, SyncError } from "../sync.js";
 
 const TOKEN = "github_pat_FAKE0000000000000000000000";
@@ -210,8 +211,8 @@ test("two devices syncing in turn keep each other's records and deletes", async 
     return merged;
   };
   // Phone logs lunch and a weigh-in; tablet logs dinner.
-  let phone = await sync({ entries: [{ id: "lunch", editedAt: at(1) }], weighIns: [{ date: "2026-03-01", kg: 70, at: at(1) }], deleted: [] });
-  let tablet = await sync({ entries: [{ id: "dinner", editedAt: at(2) }], deleted: [] });
+  let phone = await sync({ entries: [foodEntry("lunch", 100, at(1))], weighIns: [{ date: "2026-03-01", kg: 70, at: at(1) }], deleted: [] });
+  let tablet = await sync({ entries: [foodEntry("dinner", 200, at(2))], deleted: [] });
   assert.deepEqual(tablet.entries.map((e) => e.id).sort(), ["dinner", "lunch"]);
   // The phone deletes the weigh-in, then syncs: the tablet's next sync drops it too.
   phone = await sync({ ...phone, weighIns: [], deleted: [{ id: tombstoneId("weighIns", "2026-03-01"), store: "weighIns", key: "2026-03-01", at: at(3) }] });
