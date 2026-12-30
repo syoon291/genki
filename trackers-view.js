@@ -24,21 +24,20 @@ export async function dayTrackersCard(data = null) {
   const food = sumEntries(entries).kcal;
   const hasEx = rec.exerciseKcal !== null || rec.steps !== null;
   const parts = [
-    rec.exerciseKcal !== null ? `${int(rec.exerciseKcal)} kcal burned` : "",
-    rec.steps !== null ? `${int(rec.steps)} steps` : "",
-    rec.exerciseKcal !== null ? `Net ${int(netCalories(food, rec.exerciseKcal))} kcal` : "",
+    rec.steps !== null && rec.exerciseKcal !== null ? `${int(rec.steps)} steps` : "",
+    rec.exerciseKcal !== null && entries.length ? `Net ${int(netCalories(food, rec.exerciseKcal))} kcal` : "",
   ].filter(Boolean);
   return `<h3>Exercise</h3>
   <div class="card exercise-card">
     <div class="sum-row">
       <div>
-        <span class="stat-label">Today's activity</span>
-        <span class="sum-big">${rec.exerciseKcal !== null ? int(rec.exerciseKcal) : rec.steps !== null ? int(rec.steps) : "0"}</span>
-        <span class="muted"> ${rec.exerciseKcal !== null ? "kcal" : rec.steps !== null ? "steps" : "kcal"}</span>
+        <span class="stat-label">${rec.exerciseKcal !== null ? "Calories burned" : "Today's activity"}</span>
+        ${hasEx ? `<span class="sum-big">${int(rec.exerciseKcal ?? rec.steps)}</span>
+        <span class="muted"> ${rec.exerciseKcal !== null ? "kcal" : "steps"}</span>` : "<strong>Not logged</strong>"}
       </div>
       <button type="button" class="btn ghost small-btn" data-act="t-exercise" data-date="${today}">${hasEx ? "Change" : "Log exercise"}</button>
     </div>
-    <p class="hint">${hasEx ? esc(parts.join(" · ")) : "Nothing logged today. Log watch calories or steps to track net kcal."}</p>
+    ${!hasEx || parts.length ? `<p class="hint">${hasEx ? esc(parts.join(" · ")) : "Enter steps or calories burned from your watch."}</p>` : ""}
   </div>`;
 }
 
@@ -48,7 +47,10 @@ export async function exerciseLine(date, foodKcal) {
   const rec = await loadDay(date);
   if (rec.exerciseKcal === null && rec.steps === null) return "";
   const parts = [];
-  if (rec.exerciseKcal !== null) parts.push(`Exercise ${int(rec.exerciseKcal)} kcal`, `Net <strong>${int(netCalories(foodKcal, rec.exerciseKcal))}</strong> kcal`);
+  if (rec.exerciseKcal !== null) {
+    parts.push(`Exercise ${int(rec.exerciseKcal)} kcal`);
+    if (foodKcal !== null) parts.push(`Net <strong>${int(netCalories(foodKcal, rec.exerciseKcal))}</strong> kcal`);
+  }
   if (rec.steps !== null) parts.push(`${int(rec.steps)} steps`);
   return `<p class="macros">${parts.join(" · ")} <button type="button" class="link-btn inline" data-act="t-exercise" data-date="${esc(date)}">Change</button></p>`;
 }

@@ -144,7 +144,7 @@ test("the required shell installs with reload even when food downloads fail", as
   const sw = loadSw();
   const name = await sw.install();
   assert.match(name, /^genki-v[1-9]\d*$/);
-  assert.ok(Number(name.slice("genki-v".length)) > 15, "replace the on-demand-only v15 worker");
+  assert.ok(Number(name.slice("genki-v".length)) > 16, "replace the v16 shell with the new views and styles");
   assert.ok(sw.addedRequests.length > 0);
   for (const r of sw.addedRequests) {
     assert.ok(r instanceof Request);

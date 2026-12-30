@@ -164,3 +164,38 @@ test("collectSets saves a + Drop set row as a drop set, never as the first set",
   assert.deepEqual(L.collectSets(draft([row("8"), row("6", { drop: true })])).map((x) => !!x.drop), [false, true]);
   assert.deepEqual(L.collectSets(draft([row(""), row("6", { drop: true })])).map((x) => !!x.drop), [false]);
 });
+
+test("previous work uses the matching working set and never suggests a final drop", () => {
+  const sets = [set("bench", 55, 10), set("bb-row"), set("bench", 60, 8), { ...set("bench", 35, 4), drop: true }];
+  const days = L.groupDays([sess("a", "2026-02-01", sets), sess("b", "2026-02-02", [set("squat")])]);
+  assert.equal(L.previousWork(days, "bench", 0).reference, sets[0]);
+  assert.equal(L.previousWork(days, "bench", 1).reference, sets[2]);
+  assert.equal(L.previousWork(days, "bench", 8).reference, sets[2]);
+  assert.equal(L.previousWork(days, "bench").key, "2026-02-01");
+  assert.equal(L.previousWork(days, "other"), null);
+  assert.equal(L.previousWork(L.groupDays([sess("c", "2026-02-03", [sets[3]])]), "bench"), null);
+});
+
+test("using an earlier set fills editable values without transferring effort, notes or drops", () => {
+  const sample = { ...set("bench", 24.2), hard: true, drop: true, rir: 0, note: "Example", repsR: 9, repsL: 7 };
+  const fields = L.recallSet(sample);
+  assert.deepEqual(fields, { w: "24.2", reps: "9R:7L", bw: false });
+  assert.equal(L.parseSetEntry(fields.reps).set.repsL, 7);
+  assert.deepEqual(L.recallSet({ ...set("pullup", 0, 12), bw: true }), { w: "", reps: "12", bw: true });
+  assert.equal(sample.drop, true);
+});
+
+test("past workout choices keep first-use order across sessions and protect existing cards", () => {
+  const a = sess("a", "2026-03-01", [set("bench"), set("bb-row"), set("bench")]);
+  const b = sess("b", "2026-03-01", [set("bb-row"), set("x-example"), { ...set("x-example"), drop: true }]);
+  const [d] = L.groupDays([a, b]);
+  const before = JSON.stringify(d);
+  assert.deepEqual(L.workoutChoices(d, ["bb-row", "back-squat"]), [
+    { id: "bench", count: 2, present: false },
+    { id: "bb-row", count: 2, present: true },
+    { id: "x-example", count: 2, present: false },
+  ]);
+  assert.equal(JSON.stringify(d), before);
+  assert.equal(L.workoutChoices(d, d.exIds).every((o) => o.present), true);
+  assert.deepEqual(L.workoutChoices({ sessions: [], exIds: [] }), []);
+});

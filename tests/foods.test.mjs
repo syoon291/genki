@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { fromTableRow, fromMyFood, searchFoods, searchKey, makeEntry, unitLabel } from "../foods.js";
+import { fromTableRow, fromMyFood, searchFoods, searchKey, makeEntry, unitLabel, repeatItems } from "../foods.js";
 
 const jp = [
   ["jp1", "Chicken, broiler, breast, meat without skin, raw", 105, 23.3, 1.9, 0.1],
@@ -124,4 +124,22 @@ test("fromTableRow precomputes headWords and nameWords for fast searchFoods rank
     { id: "w", name: "Rice, white, cooked", source: "us" },
   ];
   assert.equal(searchFoods("rice", [plain])[0].id, "w");
+});
+
+test("repeat food pairs duplicate servings by food and meal, even after moving meals", () => {
+  const original = { id: "old", name: "Sample", source: "quick", amount: 1, unit: "cup", base: { kcal: 52, protein: 2, fiber: 2 }, meal: "breakfast", editedAt: "before" };
+  const rows = [original, { ...original, id: "second" }, { ...original, id: "third", meal: "lunch" }];
+  const logged = [{ ...original, id: "now", name: "sample", amount: 2 }];
+  const choices = repeatItems(rows, logged);
+  const portions = [50, 100].map(amount => ({ ...original, amount, unit: "g" }));
+  assert.deepEqual(repeatItems(portions, [portions[1]]).map(r => r.already), [false, true]);
+  assert.deepEqual(choices.map(r => r.already), [true, false, false]);
+  assert.deepEqual(choices.map(r => r.meal), ["breakfast", "breakfast", "lunch"]);
+  assert.equal(repeatItems([original], logged, "dinner")[0].already, false);
+  assert.equal(repeatItems([rows[2]], logged, "breakfast")[0].already, true);
+  assert.equal(repeatItems([{ ...original, base: { kcal: 80 } }], logged)[0].already, false);
+  assert.equal(choices[0].item.id, undefined);
+  assert.equal(choices[0].item.editedAt, undefined);
+  choices[0].item.base.fiber = 10;
+  assert.equal(original.base.fiber, 2);
 });

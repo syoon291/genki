@@ -133,6 +133,13 @@ export async function getByIndexRange(store, index, lower, upper) {
   return result(db.transaction(store).objectStore(store).index(index).getAll(range));
 }
 
+// Check availability without pulling a month of diary rows into each render.
+export async function hasByIndexRange(store, index, lower, upper) {
+  const db = await openDB();
+  const range = IDBKeyRange.bound(lower, upper);
+  return (await result(db.transaction(store).objectStore(store).index(index).getKey(range))) !== undefined;
+}
+
 // Read several stores (and optional index ranges) in one readonly transaction.
 export async function readBatch(stores, indexRanges = {}) {
   const db = await openDB();
@@ -229,6 +236,49 @@ export function changeRecord(store, previous, record, confirmed) {
       } catch (err) { abort(err); }
     };
   });
+}
+
+// A repeat is additive. Recheck just the destination day as part of the
+// write, in the same index order as getByIndex. Edits on other days are OK.
+export async function addDiaryEntries(date, expected, entries) {
+  if (entries.some(e => e.date !== date)) throw new Error("Check the destination date.");
+  let added = [];
+  await writeStores(["entries"], tabEra, (tx, abort) => {
+    const os = tx.objectStore("entries");
+    const req = os.index("date").getAll(date);
+    req.onsuccess = () => {
+      try {
+        if (JSON.stringify(req.result) !== JSON.stringify(expected)) {
+          throw new Error("This day changed. Reopen Repeat food to check the latest entries.");
+        }
+        const at = nextStamp();
+        added = entries.map(e => stamped(e, at));
+        for (const entry of added) os.add(entry);
+      } catch (err) { abort(err); }
+    };
+  });
+  return added;
+}
+
+// Undo only unchanged copies. Never discard a subsequent edit, even if a
+// different tab or sync changed an item before the Undo button was tapped.
+export async function undoDiaryEntries(added) {
+  let removed = 0;
+  await writeStores(["entries", TOMBSTONES], tabEra, (tx, abort) => {
+    const os = tx.objectStore("entries");
+    const at = nextStamp();
+    for (const entry of added) {
+      const req = os.get(entry.id);
+      req.onsuccess = () => {
+        try {
+          if (JSON.stringify(entry) !== JSON.stringify(req.result)) return;
+          removeRecord(tx, "entries", entry.id, at);
+          removed++;
+        } catch (err) { abort(err); }
+      };
+    }
+  });
+  return removed;
 }
 
 export function putMany(store, records) {

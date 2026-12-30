@@ -12,6 +12,8 @@ export function setNotesRerender(fn) { rerender = fn; }
 
 let tipDay = "";
 let tipOffset = 0;
+let tipExpanded = false;
+export function rememberTip(open) { tipExpanded = open; }
 let activeMode = "chapters"; // "chapters" | "videos" | "tips"
 let activeTopic = "all";
 let searchQuery = "";
@@ -33,7 +35,7 @@ function saveReadSet(set) {
 }
 
 function currentOffset(today) {
-  if (tipDay !== today) { tipDay = today; tipOffset = 0; }
+  if (tipDay !== today) { tipDay = today; tipOffset = 0; tipExpanded = false; }
   return tipOffset;
 }
 
@@ -50,7 +52,7 @@ export function afterNotesRender() {
     const id = pendingScrollChapter;
     pendingScrollChapter = "";
     const target = document.getElementById(`chapter-${id}`);
-    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (target) target.scrollIntoView({ behavior: globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "instant" : "smooth", block: "start" });
   }
   const activePill = document.querySelector(".note-pill.on");
   if (activePill && activeTopic !== "all") {
@@ -64,16 +66,21 @@ export function dailyTipCard(today = dayKey()) {
   const { tip, index, total, topicLabel: cat } = dailyTip(today, currentOffset(today));
   const quote = tip.quote ? `<blockquote class="note-quote">${esc(tip.quote)}</blockquote>` : "";
   return `<article class="card note-daily" aria-label="Daily reminder">
-    <svg class="contours" viewBox="0 0 196 142" aria-hidden="true">
-      ${Array.from({ length: 12 }, (_, i) => `<path transform="translate(${i * 5} ${i * 6})" d="M0 0C49 3 23 53 72 55S122 13 152 47S143 111 198 112"/>`).join("")}
+    <svg class="contours" viewBox="0 0 128 104" aria-hidden="true">
+      <circle cx="89" cy="32" r="17" fill="currentColor" fill-opacity=".72" stroke="none"/>
+      <path d="M35 34h32m-15-5h10m37 12h29M5 77Q31 72 56 48L72 33l14 16q23 23 42 25" />
+      <path d="M50 54l15-7 4 4 5-6 3 5 9-1m-11-4 5 16m-19-8L47 67" />
+      ${Array.from({ length: 6 }, (_, i) => `<path transform="translate(0 ${i * 5})" d="M0 84C16 84 24 69 44 69S69 79 88 70 112 55 132 56"/>`).join("")}
     </svg>
-    <div class="note-meta-row">
-      <span class="note-chip">${esc(cat)}</span>
-      <span class="hint note-counter">Daily tip · ${index}/${total}</span>
-    </div>
-    <h4 class="note-daily-title">${esc(tip.title)}</h4>
-    <p class="note-daily-body">${esc(tip.body)}</p>
-    ${quote}
+    <details class="tip-reading"${tipExpanded ? " open" : ""}>
+      <summary>
+        <span class="note-meta-row"><span class="note-chip">Daily tip</span><span class="note-counter">${index} / ${total}</span></span>
+        <span class="note-daily-title">${esc(tip.title)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></span>
+      </summary>
+      <p class="note-daily-body">${esc(tip.body)}</p>
+      ${quote}
+      <span class="tip-topic">${esc(cat)}</span>
+    </details>
     <div class="note-actions">
       <button type="button" class="btn ghost note-btn" data-act="note-another"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-.7 6M20 4v6h-6"/></svg>Another tip</button>
       <button type="button" class="btn ghost note-btn" data-act="note-open-chapter" data-chapter="${esc(tip.chapterId)}" aria-label="Open notes for video ${esc(tip.videoNum)}">Open notes<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
@@ -185,7 +192,7 @@ export function notesView() {
 
     <div class="note-controls">
       <label class="visually-hidden" for="note-search">Search notes</label>
-      <input id="note-search" class="note-search" type="search" value="${esc(searchQuery)}" placeholder="Search playbooks, numbers, foods, mindsets…" autocomplete="off" data-note-search>
+      <input id="note-search" class="note-search" type="search" value="${esc(searchQuery)}" placeholder="Search the field guide" autocomplete="off" data-note-search>
       <div class="note-pills" role="group" aria-label="Filter by topic">
         ${TOPICS.map((t) => `<button type="button" class="note-pill${t.id === activeTopic ? " on" : ""}" data-act="note-topic" data-topic="${esc(t.id)}" aria-pressed="${t.id === activeTopic}">${esc(t.label)}</button>`).join("")}
       </div>

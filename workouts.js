@@ -795,6 +795,38 @@ export function groupDays(sessions) {
   }).filter((d) => d.sets > 0);
 }
 
+export const exerciseSets = (d, exId) => d.sessions.flatMap((s) => s.sets.filter((x) => x.exId === exId));
+
+// Only exercise ids can be staged. The original session's sets stay on its date.
+export function workoutChoices(source, present = []) {
+  const counts = new Map();
+  for (const session of source.sessions) {
+    for (const { exId } of session.sets) counts.set(exId, (counts.get(exId) ?? 0) + 1);
+  }
+  const existing = new Set(present);
+  return source.exIds.map((id) => ({ id, count: counts.get(id), present: existing.has(id) }));
+}
+
+// Match the ordinal of the next working set. A lighter drop at the end of a
+// workout must not become the starting weight next time.
+export function previousWork(earlier, exId, completed = 0) {
+  for (const d of earlier) {
+    if (!d.exIds.includes(exId)) continue;
+    const work = exerciseSets(d, exId).filter((x) => !x.drop);
+    if (work.length) return { key: d.key, reference: work[Math.min(completed, work.length - 1)] };
+  }
+  return null;
+}
+
+// History can fill the form. Effort, notes and drop flags belong to that day.
+export function recallSet(x, unit = "lb") {
+  return {
+    w: x.w > 0 ? fmtLoad(x.w, unit) : "",
+    reps: formatReps({ ...x, hard: false, drop: false }),
+    bw: !!x.bw,
+  };
+}
+
 // A day in one line, like the food history: "Bench press, Back squat, Barbell row · 9 sets"
 // (the first three exercises, then "+2 more").
 export function daySummary(d, names = {}) {

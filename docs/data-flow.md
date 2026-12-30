@@ -16,7 +16,7 @@ All user data lives in the browser, in one IndexedDB database. It leaves the dev
 
 | Store | Key | Holds |
 |-------|-----|-------|
-| `meta` | `key` | Small app facts and settings as `{ key, value }`: `createdAt` (first open), `lastExportAt`, `lastImportAt`, `profile` (below), `fastPlan` and `waterGoal` (the day trackers, [trackers.md](trackers.md)), and the workout state: `liftPlan`, `liftNext`, `liftDraft`, `liftUnit`, `liftForm`, `liftFocus`, `liftlogImport`, and `scanUnit` (`"lb"`|`"kg"`, the unit body scans are typed in) |
+| `meta` | `key` | Small app facts and settings as `{ key, value }`: `createdAt` (first open), `lastExportAt`, `lastImportAt`, `profile` (below), `fastPlan` and `waterGoal` (the day trackers, [trackers.md](trackers.md)), workout state (`liftPlan`, `liftNext`, `liftDraft`, `liftUnit`, `liftForm`, `liftFocus`, `liftlogImport`), `weightViewUnit` (weigh-in display), and `scanUnit` (`"lb"` or `"kg"`, the unit body scans are typed in) |
 | `entries` | `id` | The food log, one record per food eaten; index `date` (local day `YYYY-MM-DD`) (version 2) |
 | `myFoods` | `id` | The owner's saved foods, nutrients per serving (version 2) |
 | `weighIns` | `date` | Weigh-ins, at most one per local day (version 3). See [weight.md](weight.md) |
@@ -52,6 +52,8 @@ If another tab opens a newer version, this tab closes its connection so the upgr
 The module exposes `get`, `getAll`, `getByIndex`, `put`, `putMany` (several records in one transaction; both stamp `editedAt`), `del`/`delMany` (delete and leave a tombstone per record, in one transaction), `getMeta`/`setMeta`, `storeNames`, `dumpAll` (all portable records, including tombstones), `replaceAll` (clear and refill the named stores in one transaction, and always reset the tombstones to the file's own, none when it has none; no stamps, no new tombstones) and `applyChanges` (write a sync merge's changes, skipping records edited since the merge began, and returning `{ applied, skipped }`; [sync.md](sync.md#how-the-merge-decides)). Code that removes records uses `del`/`delMany`, never `replaceAll` with an empty list, or sync would bring them back.
 
 `putBatch(groups, confirmed)` saves related rows across stores in one transaction. When given a snapshot from `readBatch`, it first checks all stores used in the preview, including read-only dependencies. A concurrent edit cancels the save. `put(store, row, previous)` checks the original before editing it and moves a changed key with its deletion marker in one transaction.
+
+For [Repeat food](nutrition.md#repeat-food), `hasByIndexRange` checks availability by date. In one transaction `addDiaryEntries` compares the destination day's entries with the preview snapshot and adds all copies with fresh IDs. A change on that day cancels the batch. Edits on other dates do not block it. `undoDiaryEntries` deletes only copies still identical to the stamped rows and writes their tombstones together. Both operations use the existing schema.
 
 ## Backup file
 

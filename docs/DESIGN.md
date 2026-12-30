@@ -26,7 +26,7 @@ All four modes (Light, Dark, Light High-Contrast, Dark High-Contrast) are checke
 
 - **Floating 4-Tab Capsule:** Translucent Liquid Glass pill bar with active `--accent-soft` capsule highlight and `>= 44px` tap targets.
 - **Rest Timer & Undo Bar:** Both float above the tab capsule. Inside an open dialog, Undo sits 16px above the bottom safe area so it stays reachable.
-- **Paired fields:** Keep a 12px gap between columns. Align fields at the top when a hint is present and at the bottom otherwise.
+- **Paired fields** have a 12px gap between columns (16px for weigh-ins). Align fields at the top when a hint is present and at the bottom otherwise.
 - **Bottom Sheets (`#data-dialog`, `#panel-dialog`):** `28px` top radii, centered grabber pill, `@starting-style` + `transition-behavior: allow-discrete` spring slide-up/down, and blurred backdrop.
 - **View Transitions & Springs:** `document.startViewTransition()` on tab switches with pinned header and tab bar; CSS `linear()` springs (`--spring-snappy`) on buttons, drop-set chevrons, and tap feedback; complete `@media (prefers-reduced-motion: reduce)` disablement.
 
@@ -34,5 +34,6 @@ All four modes (Light, Dark, Light High-Contrast, Dark High-Contrast) are checke
 
 - **Never alter Today or Settings layout structure without explicit owner approval.**
 - Clip the daily reminder’s decorative contours to the card and anchor them to its right edge to prevent horizontal overflow at 320px.
+- Allow larger text to wrap controls and stack paired fields. Keep the last field, Undo and the timer clear of the full tab bar, including when it spans two rows.
 - Keep `genki` 100% free of in-app AI (reviews run offline via `/genki-review`).
 - Never hand-edit `foods/*.json`; strict CSP (`script-src 'self'`).

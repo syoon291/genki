@@ -12,7 +12,7 @@
 // rotation position, the session in progress, the unit and the plan form in `meta`.
 import * as db from "./db.js";
 import * as L from "./workouts.js";
-import { esc, int, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn, singleFlight, offerUndo } from "./ui.js";
+import { esc, periodHeading, openDatePicker, int, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn, singleFlight, offerUndo } from "./ui.js";
 
 let rerender = () => {};
 export function setLiftRerender(fn) { rerender = fn; }
@@ -25,6 +25,7 @@ let S = null;          // state as of the last render
 let sub = "log";       // "log" | "progress" | "settings" | "train" | "plan"; resets on reload
 let day = L.localDayKey(); // the day the log shows (YYYY-MM-DD, local); resets to today on reload
 const pending = {};    // day -> exercise ids on screen with no set (just added, or last set deleted); not stored, dropped on leaving the day
+const logInputs = new Map(); // unsaved fields for this day only, across card redraws
 const adding = new Set(); // "day|exId" of cards whose Add is still writing: a second tap or Enter is dropped
 let earlierShown = 10; // how many earlier days the log lists
 let lastSaved = null;  // summary card after finishing a session
@@ -87,15 +88,25 @@ export async function workoutsView() {
 // Opens the tab on Plans & programs (the Data & backup sheet's link).
 export function showPlans() { sub = S?.plan ? "train" : "plan"; }
 // The Workouts tab button: back to the day log.
-export function showLog() { sub = "log"; }
+export function showLog(date = null) { sub = "log"; if (date) goDay(date); }
 
 // ---------- the day log ----------
 
 // Show another day. Empty cards (no sets) belong to the day they were on screen
 // for, so leaving it drops them.
 function goDay(key) {
-  if (key !== day) { delete pending[day]; openDrop = null; }
+  if (key !== day) { delete pending[day]; logInputs.clear(); openDrop = null; }
   day = key;
+}
+
+// A suspended app should open on the new day unless this is an older
+// date or there is work on screen that still belongs to the prior date.
+export function rollWorkoutDay(previous, today) {
+  const logged = new Set(S && logRec()?.sets.map((s) => s.exId));
+  const staged = pending[day]?.some((id) => !logged.has(id));
+  const editing = staged || logInputs.size || openDrop || adding.size;
+  if (day === previous && !editing) goDay(today);
+  return sub === "log" && !editing;
 }
 
 function dayTitle(key) {
@@ -103,7 +114,9 @@ function dayTitle(key) {
   if (key === today) return "Today";
   if (key === L.shiftDayKey(today, -1)) return "Yesterday";
   const [y, m, d] = key.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+    weekday: "short", month: "short", day: "numeric", year: key.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric",
+  });
 }
 
 const logRec = () => S.sessions.find((s) => s.id === L.logId(day)) || null;
@@ -119,9 +132,13 @@ function setText(x) {
   return `${setLoadText(x)}${x.drop ? " (drop)" : ""}`;
 }
 
+export function workoutHeading() {
+  return periodHeading("Workouts", "lift", day, L.localDayKey());
+}
+
 function viewLog() {
   const today = L.localDayKey();
-  if (day > today) day = today;
+  if (day > today) goDay(today);
   const rec = logRec();
   const sets = rec ? rec.sets : [];
   const others = S.sessions.filter((s) => s.id !== L.logId(day) && L.sessionDay(s) === day && s.sets.length);
@@ -129,26 +146,19 @@ function viewLog() {
   const allSets = [...sets, ...others.flatMap((s) => s.sets)];
   const nEx = new Set(allSets.map((x) => x.exId)).size;
   const vol = allSets.reduce((a, x) => a + L.setLoad(x), 0);
-  const summary = allSets.length ? `<div class="card summary lift-sum">
-      <div class="sum-row">
-        <div><span class="stat-label">Sets</span><span class="sum-big">${allSets.length}</span><span class="muted"> · ${plural(nEx, "exercise")}</span></div>
-        <div class="right"><span class="stat-label">Moved</span><span class="sum-big">${fmtBig(vol)}</span><span class="muted"> ${u()}</span></div>
-      </div>
+  const summary = allSets.length ? `<div class="card lift-sum">
+      <div><span class="stat-label">Sets</span><span class="sum-big">${allSets.length}</span></div>
+      <div><span class="stat-label">Exercises</span><span class="sum-big">${nEx}</span></div>
+      <div><span class="stat-label">Moved · ${u()}</span><span class="sum-big">${fmtBig(vol)}</span></div>
     </div>` : "";
   const earlier = L.groupDays(S.sessions).filter((d) => d.key < day);
-  return `<div class="lift lift-log">
-    <div class="title-row">
-      <h2>Workouts</h2>
-      <div class="day-nav">
-        <button type="button" class="icon-btn" data-act="lift-prev" aria-label="Previous day"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-        <button type="button" class="day-label" data-act="lift-today" ${day === today ? "disabled" : ""} aria-label="${esc(dayTitle(day))}${day === today ? "" : ", go to today"}">${esc(dayTitle(day))}</button>
-        <button type="button" class="icon-btn" data-act="lift-next" aria-label="Next day" ${day >= today ? "disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
-      </div>
-    </div>
+  const past = earlier.length ? `<button type="button" class="link-btn lift-past" data-act="lift-past">Use a past workout</button>` : "";
+  return `<div class="lift lift-log" data-log-day="${esc(day)}">
+    ${workoutHeading()}
     ${liftlogOffer()}
     ${S.draft ? `<div class="card lift-draft"><div class="sum-row"><span><strong>${esc(S.draft.day)}</strong> <span class="hint">plan session in progress</span></span><button type="button" class="link-btn" data-act="lift-sub" data-val="train">Continue</button></div></div>` : ""}
     ${summary}
-    ${order.map((id) => logCard(id, sets)).join("")}
+    ${order.map((id) => logCard(id, sets, earlier)).join("")}
     ${others.map(otherCard).join("")}
     ${!allSets.length && !order.length ? `<section class="card lift-empty">
       <svg viewBox="0 0 108 54" aria-hidden="true">
@@ -161,7 +171,8 @@ function viewLog() {
       <h3>${day === today ? "Start today’s workout" : "No sets logged"}</h3>
       <p class="small muted">Choose an exercise, then enter your reps and weight. For three sets of ten, type <strong>3x10</strong>.</p>
       <button type="button" class="btn" data-act="lift-pick">+ Add exercise</button>
-    </section>` : `<button type="button" class="add-btn lift-add-ex" data-act="lift-pick">+ Add exercise</button>`}
+      ${past}
+    </section>` : `<button type="button" class="add-btn lift-add-ex" data-act="lift-pick">+ Add exercise</button>${past}`}
     ${earlier.length ? `<h3>Earlier</h3>
     <ul class="entries lift-days">${earlier.slice(0, earlierShown).map((d) => `<li><button type="button" class="entry" data-act="lift-day" data-day="${esc(d.key)}">
       <span class="entry-name"><strong>${esc(dayTitle(d.key))}</strong><span class="hint">${esc(L.daySummary(d, S.names))}</span></span>
@@ -185,21 +196,28 @@ function moreRow(val, label, hint) {
 // One exercise of the day log: its sets (tap one to change or delete it),
 // indented drop sets + dropdown drawer beneath each set group, the entry row
 // (weight, reps or "3x10 @ 135") and "Add set" (same as the last working set).
-function logCard(exId, daySets) {
+function logCard(exId, daySets, earlier) {
   const name = exName(exId);
   const mine = daySets.map((x, i) => ({ x, i })).filter((r) => r.x.exId === exId);
-  const before = L.history(S.sessions.filter((s) => L.sessionDay(s) < day), exId);
-  const last = before[before.length - 1];
-  const lastWork = [...mine].reverse().find((r) => !r.x.drop)?.x || (mine.length ? mine[mine.length - 1].x : null);
-  const lastSet = lastWork || (last ? last.sets[last.sets.length - 1] : null);
-  const wVal = lastSet && lastSet.w > 0 && !lastSet.bw ? shownW(lastSet.w) : "";
+  const work = mine.filter((r) => !r.x.drop);
+  const previous = L.previousWork(earlier, exId, work.length);
+  const lastWork = work.at(-1)?.x;
+  const lastSet = lastWork || previous?.reference;
+  const values = logInputs.get(exId);
+  const wVal = values?.w ?? (lastSet?.w > 0 ? shownW(lastSet.w) : "");
+  const bw = values?.bw ?? lastSet?.bw;
+  const recent = previous ? `<button type="button" class="lift-recent" data-act="lift-history-sets" data-ex="${esc(exId)}" aria-label="${esc(name)} set history. ${esc(dayTitle(previous.key))}, ${esc(setText(previous.reference))}">
+    <span>${esc(dayTitle(previous.key))}</span>
+    <strong>${esc(setText(previous.reference))}</strong>
+    <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+  </button>` : "";
   const fid = `lift-f-${esc(exId)}`;
   let workNum = 0;
   const rows = mine.map((r, k) => {
     const isDrop = !!r.x.drop;
     if (!isDrop) workNum++;
     const canDrop = !mine[k + 1]?.x.drop;
-    const isOpen = canDrop && openDrop && openDrop.day === day && openDrop.i === r.i;
+    const isOpen = canDrop && openDrop?.day === day && openDrop.i === r.i;
     const lead = isDrop
       ? `<span class="lift-drop-elbow" aria-hidden="true">↳</span>`
       : `<span class="n">${workNum}</span>`;
@@ -225,14 +243,16 @@ function logCard(exId, daySets) {
     </li>${drawer}`;
   }).join("");
   return `<section class="card lift-ex lift-log-ex" data-ex="${esc(exId)}">
-    <div class="lift-ex-head"><div><h3 class="lift-ex-name">${esc(name)}</h3>${last ? `<span class="hint">Last (${esc(date(last.date))}): ${last.sets.map((x) => esc(L.fmtSet(x, u(), L.BY_ID[exId]))).join(", ")}</span>` : ""}</div></div>
+    <h3 class="lift-ex-name" tabindex="-1">${esc(name)}</h3>
+    ${recent}
     ${mine.length ? `<ol class="lift-log-sets">${rows}</ol>` : ""}
     <form class="lift-entry" data-lift-form="${esc(exId)}" novalidate>
       <label class="lift-in"><span>${u()}</span><input name="w" inputmode="decimal" autocomplete="off" value="${esc(wVal)}" placeholder="—" aria-label="${esc(name)} weight (${u()})"></label>
-      <label class="lift-in reps"><span>Reps</span><input name="reps" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="${lastSet ? esc(L.formatReps({ ...lastSet, drop: false })) : "10"} or 3x10" aria-label="${esc(name)} reps" aria-describedby="${fid}"></label>
-      <button type="submit" class="btn lift-add">Add</button>
+      <label class="lift-in reps"><span>Reps</span><input name="reps" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" value="${esc(values?.reps ?? "")}" placeholder="${lastSet ? esc(L.recallSet(lastSet).reps) : "10"} or 3x10" aria-label="${esc(name)} reps" aria-describedby="${fid}"></label>
+      <button type="submit" class="btn lift-add" aria-label="Add set for ${esc(name)}">Add</button>
+      ${values?.showBW || lastSet?.bw ? `<label class="check lift-bw"><input type="checkbox" name="bw"${bw ? " checked" : ""}> Bodyweight + added ${u()}</label>` : ""}
     </form>
-    <p class="hint lift-notation" id="${fid}">One set (8, 7.4H) or several: 3x10, 3x10 @ 135.</p>
+    <p class="hint lift-notation" id="${fid}">Try 8, 7.4H or 3x10 @ 135.</p>
     <div class="lift-row">
       ${lastWork ? `<button type="button" class="link-btn" data-act="lift-same" data-ex="${esc(exId)}">+ Add set (${esc(setText(lastWork))})</button>` : "<span></span>"}
       <button type="button" class="link-btn muted" data-act="lift-remove-ex" data-ex="${esc(exId)}">Remove</button>
@@ -773,9 +793,15 @@ async function saveDay(key, sets, existing, fallback) {
 const daySetCount = async (key) => (await db.getAll("workouts")).filter((s) => L.sessionDay(s) === key).reduce((a, s) => a + s.sets.length, 0);
 
 function focusEntry(exId) {
-  const el = document.querySelector(`[data-lift-form="${CSS.escape(exId)}"] input[name="reps"]`);
+  const el = document.querySelector(`.lift-entry[data-lift-form="${CSS.escape(exId)}"] input[name="reps"]`);
   if (el) el.focus();
 }
+
+// Wait for the dialog's own focus restoration before focusing the entry row.
+function afterClose(fn) {
+  document.getElementById("panel-dialog").addEventListener("close", () => setTimeout(fn, 0), { once: true });
+}
+const focusOnClose = (exId) => afterClose(() => focusEntry(exId));
 
 // Adds sets to `exId` on the shown day and says so. One add per card at a time:
 // a double tap on Add (or Enter pressed twice) while the first is still saving
@@ -785,7 +811,7 @@ function addSets(exId, make, opts = {}) {
   return singleFlight(adding, `${key}|${exId}`, () => writeSets(key, exId, make, opts)) || Promise.resolve();
 }
 
-async function writeSets(key, exId, make, { insertAfter = null } = {}) {
+async function writeSets(key, exId, make, { insertAfter = null, submitted = null } = {}) {
   const res = await queue(async () => {
     const rec = await db.get("workouts", L.logId(key));
     const sets = rec ? [...rec.sets] : [];
@@ -798,23 +824,117 @@ async function writeSets(key, exId, make, { insertAfter = null } = {}) {
     return added;
   });
   if (!res) return;
-  if (insertAfter != null) openDrop = null;
+  if (key === day && insertAfter != null) openDrop = null;
+  if (submitted && logInputs.get(exId) === submitted) logInputs.delete(exId);
   await rerender();
-  focusEntry(exId);
+  if (key === day) focusEntry(exId);
   announce(L.logAddedMessage({ name: exName(exId), added: res.length, set: res[0], unit: S.unit, total: await daySetCount(key) }));
+}
+
+// The old log can still receive events while the new date loads.
+function staleLog(el) {
+  const rendered = el.closest("[data-log-day]")?.dataset.logDay;
+  return rendered != null && rendered !== day;
 }
 
 // The entry row's Add (or Enter): one set, or several from "3x10 @ 135", or an indented drop set.
 export async function handleLiftSubmit(form) {
   if (!S) await load();
+  if (staleLog(form)) return;
   const exId = form.dataset.liftForm;
   if (adding.has(`${day}|${exId}`)) return; // still saving the last Add: do not flag or re-read the box
   const reps = form.elements.reps, w = form.elements.w;
   const entry = L.parseSetEntry(reps.value);
-  if (!entry) { reps.setAttribute("aria-invalid", "true"); reps.focus(); return; }
+  if (!entry) {
+    reps.setAttribute("aria-invalid", "true");
+    reps.focus();
+    announce("Enter reps, like 8 or 3x10.");
+    return;
+  }
   const isDrop = form.dataset.liftDrop != null;
   const afterIdx = isDrop ? +form.dataset.liftDrop : null;
-  await addSets(exId, (sets) => L.entrySets(exId, entry, w.value, S.unit, isDrop || sets.some((x) => x.exId === exId)), { insertAfter: afterIdx });
+  const submitted = isDrop ? null : logInputs.get(exId);
+  const weight = w.value, unit = S.unit;
+  if (form.elements.bw?.checked) entry.set.bw = true;
+  await addSets(exId, (sets) => L.entrySets(exId, entry, weight, unit, isDrop || sets.some((x) => x.exId === exId)),
+    { insertAfter: afterIdx, submitted });
+}
+
+// Open an earlier set in the entry row. Only Add submits a new set.
+function openSetHistory(exId) {
+  const dates = L.groupDays(S.sessions).filter((d) => d.key < day && d.exIds.includes(exId)).slice(0, 5);
+  const choices = [];
+  const groups = dates.map((d) => {
+    const items = L.exerciseSets(d, exId).map((x) => {
+      const i = choices.push(x) - 1;
+      return `<li><button type="button" class="entry" data-act="use-set" data-i="${i}" aria-label="Use ${esc(setText(x))} from ${esc(dayTitle(d.key))}">
+        <span class="entry-name">${esc(setText(x))}</span><span class="lift-use">Use</span>
+      </button></li>`;
+    }).join("");
+    return `<h3>${esc(dayTitle(d.key))}</h3><ul class="entries">${items}</ul>`;
+  }).join("");
+  openPanel(`<div class="sheet-head"><h2 id="panel-title">${esc(exName(exId))}</h2>${closeBtn}</div>
+    <p class="small muted"><strong>Use</strong> fills the weight and reps. Tap <strong>Add</strong> when you finish the set.</p>
+    ${groups}`, {
+    click: async (act, el) => {
+      if (act !== "use-set") return;
+      const fields = L.recallSet(choices[+el.dataset.i], S.unit);
+      logInputs.set(exId, { ...fields, showBW: fields.bw });
+      await rerender();
+      focusOnClose(exId);
+      closePanel();
+    },
+  });
+}
+
+// A previous workout can supply a list, never completed sets. Only the
+// exercises selected here that are missing on this date become blank cards.
+function openPastWorkout() {
+  const earlier = L.groupDays(S.sessions).filter((d) => d.key < day);
+  if (!earlier.length) return;
+  const present = L.logCardOrder(S.sessions.filter((s) => L.sessionDay(s) === day).flatMap((s) => s.sets), pending[day]);
+  const label = dayTitle(day);
+  const options = earlier.map((d, i) => `<option value="${i}">${esc(dayTitle(d.key))} · ${plural(d.exIds.length, "exercise")}</option>`).join("");
+  const fields = (i) => L.workoutChoices(earlier[i], present).map(({ id, count, present: exists }) =>
+    `<li><label class="entry check">
+      <input type="checkbox" name="exercise" value="${esc(id)}" ${exists ? "disabled" : "checked"}>
+      <span class="entry-name">${esc(exName(id))}<span class="hint">${exists ? "Already on this day" : plural(count, "set") + " in that workout"}</span></span>
+    </label></li>`).join("");
+  const selected = (form) => [...form.querySelectorAll("input:checked:enabled")].map((el) => el.value);
+  const update = (form) => {
+    const n = selected(form).length;
+    const btn = form.querySelector(".btn");
+    btn.disabled = !n;
+    btn.textContent = n ? `Add ${plural(n, "exercise")}` : form.querySelector("input:enabled") ? "Choose exercises" : "All exercises already added";
+  };
+  openPanel(`<div class="sheet-head"><h2 id="panel-title">Use a past workout</h2>${closeBtn}</div>
+    <form class="form" id="past-workout">
+      <label class="field"><span>Workout date</span><select name="source">${options}</select></label>
+      <p class="small muted"><strong>${esc(label)}</strong> · Log each set as you finish. Changing dates or reloading clears empty cards.</p>
+      <ul class="entries">${fields(0)}</ul>
+      <div class="repeat-submit"><button class="btn" type="submit"></button></div>
+    </form>`, {
+    input: ({ target }) => {
+      const form = target.form;
+      if (!form) return;
+      if (target.name === "source") form.querySelector("ul").innerHTML = fields(Number(target.value));
+      update(form);
+    },
+    submit: async (form) => {
+      const ids = selected(form);
+      if (!ids.length) return;
+      pending[day] = [...new Set([...(pending[day] || []), ...ids])];
+      await rerender();
+      afterClose(() => {
+        const title = document.querySelector(`.lift-log-ex[data-ex="${CSS.escape(ids[0])}"] h3`);
+        title?.focus({ preventScroll: true });
+        title?.scrollIntoView({ block: "start" });
+        announce(`${plural(ids.length, "exercise")} added to ${label}. No sets logged yet for these exercises.`);
+      });
+      closePanel();
+    },
+  });
+  update(panelEl().querySelector("#past-workout"));
 }
 
 // The add-exercise sheet: most used first, a search, and "Add '<name>'" for a new one.
@@ -830,8 +950,8 @@ function openPicker() {
   const choose = async (id) => {
     (pending[day] ||= []).includes(id) || pending[day].push(id);
     await rerender();
+    focusOnClose(id);
     closePanel();
-    setTimeout(() => focusEntry(id), 0);
   };
   const pickNew = async () => {
     const name = L.cleanExerciseName(panelEl().querySelector("#lift-q").value);
@@ -847,7 +967,7 @@ function openPicker() {
   };
   openPanel(`<div class="sheet-head"><h2 id="panel-title">Add exercise</h2>${closeBtn}</div>
     <form class="lift-pick-form" novalidate>
-      <input type="search" class="search" id="lift-q" placeholder="Search, or type a new name" aria-label="Search exercises, or type a new name" autocomplete="off" enterkeyhint="go" autofocus>
+      <input type="search" class="search" id="lift-q" placeholder="Find or add an exercise" aria-label="Search exercises, or type a new name" autocomplete="off" enterkeyhint="go" autofocus>
     </form>
     ${S.sessions.length ? `<p class="hint">Your most used exercises first.</p>` : ""}
     <ul class="entries lift-pick" id="lift-pick">${list("")}</ul>`, {
@@ -903,7 +1023,7 @@ function openSetEdit(i) {
       await rerender();
       // The sheet's own close handler returns focus on a timer (to a set button, which
       // the re-render may have moved); queue ours behind it so the reps box wins.
-      if (emptied) document.getElementById("panel-dialog").addEventListener("close", () => setTimeout(() => focusEntry(emptied), 0), { once: true });
+      if (emptied) focusOnClose(emptied);
       closePanel();
       offerUndo(`Deleted ${name} set.`, async () => {
         await queue(async () => {
@@ -937,18 +1057,22 @@ function openSetEdit(i) {
 
 export async function handleLiftClick(act, el) {
   if (!S) await load();
+  if (staleLog(el)) return;
   const entryEl = el.closest("[data-entry]");
   const e = entryEl && S.draft ? S.draft.entries[+entryEl.dataset.entry] : null;
   switch (act) {
     case "lift-sub": if (el.dataset.val === "plans") showPlans(); else sub = el.dataset.val; rerender(); toTop(); break;
     case "lift-goto-train": sub = "train"; break; // the link changes the hash, which renders
     case "lift-goto-log": sub = "log"; goDay(L.localDayKey()); break;
+    case "lift-date": openDatePicker(day, L.localDayKey(), (date) => { goDay(date); return rerender(); }); break;
     case "lift-prev": goDay(L.shiftDayKey(day, -1)); rerender(); break;
     case "lift-next": if (day < L.localDayKey()) { goDay(L.shiftDayKey(day, 1)); rerender(); } break;
     case "lift-today": goDay(L.localDayKey()); rerender(); break;
     case "lift-day": goDay(el.dataset.day); rerender(); toTop(); break;
     case "lift-more-days": earlierShown += 20; rerender(); break;
     case "lift-pick": openPicker(); break;
+    case "lift-past": openPastWorkout(); break;
+    case "lift-history-sets": openSetHistory(el.dataset.ex); break;
     case "lift-set-edit": openSetEdit(+el.dataset.i); break;
     case "lift-drop-toggle": {
       const idx = +el.dataset.i;
@@ -980,7 +1104,6 @@ export async function handleLiftClick(act, el) {
       const removedSets = (rec?.sets || []).filter((x) => x.exId === exId);
       const n = removedSets.length;
       if (n && !confirm(`Remove ${exName(exId)} and its ${plural(n, "set")} from this day?`)) break;
-      if (pending[key]) pending[key] = pending[key].filter((id) => id !== exId);
       let snap = null;
       if (n) await queue(async () => {
         const prevSets = rec.sets.map((s) => ({ ...s }));
@@ -988,6 +1111,11 @@ export async function handleLiftClick(act, el) {
         snap = { prevSets, afterSets, removedSets };
         await saveDay(key, afterSets, rec);
       });
+      if (day === key) {
+        logInputs.delete(exId);
+        if (pending[key]) pending[key] = pending[key].filter((id) => id !== exId);
+        if (n) openDrop = null; // Removing sets invalidates drawer indices.
+      }
       await rerender();
       if (snap) {
         const label = exName(exId);
@@ -1104,11 +1232,16 @@ export async function handleLiftClick(act, el) {
 // Typing in a set row saves the draft without re-rendering (focus stays put).
 export async function handleLiftInput(ev) {
   const t = ev.target;
-  if (!S) return;
-  if (t.closest("[data-lift-form]")) {
+  if (!S || staleLog(t)) return;
+  const logForm = t.closest("[data-lift-form]");
+  if (logForm) {
     if (ev.type !== "input") return;
     if (t.name === "w") { const clean = L.cleanSetInput("w", t.value); if (clean !== t.value) t.value = clean; }
     if (t.name === "reps" && (t.value.trim() === "" || L.parseSetEntry(t.value))) t.removeAttribute("aria-invalid");
+    if (logForm.dataset.liftDrop == null) {
+      const { w, reps, bw } = logForm.elements;
+      logInputs.set(logForm.dataset.liftForm, { w: w.value, reps: reps.value, bw: !!bw?.checked, showBW: !!bw });
+    }
     return;
   }
   if (t.dataset.f && S.draft && ev.type === "input") {

@@ -21,15 +21,19 @@ The Workouts tab is a free-form day log, laid out like the food log: open it and
 
 ## Day log
 
-The tab opens on today: the title row has ‹ › day navigation (never past today; the day label returns to today), as in Nutrition. A day shows:
+The tab opens on today with the same [date controls](frontend.md#dates-and-unfinished-entries) as Nutrition. Each day includes the following controls and records.
 
 - A summary card (sets, exercises, load moved) once anything is logged.
-- A card per exercise, in the order first logged, with its sets numbered ("135 lb × 8", "12 reps" when there is no weight, "BW × 10" for an imported bodyweight set) and **Last** (the latest earlier day with that exercise, any source). Tapping a set opens a sheet to change its weight and reps (rep notation) or delete it. Deleting a set offers an Undo bar (`offerUndo`) that merges the deleted set back via `restoreRemovedSet` without overwriting sets logged during the Undo window (and reverses any drop-set promotion when nothing else changed). Deleting an exercise's last set keeps its card on screen, empty, with the cursor in its reps box (`emptiedBy`), until **Remove** or leaving the day.
+- A card per exercise, in the order first logged, with its sets numbered ("135 lb × 8", "12 reps" when there is no weight, "BW × 10" for an imported bodyweight set) and a dated reference to the previous working set. Tapping a set opens a sheet to change its weight and reps (rep notation) or delete it. Deleting a set offers an Undo bar (`offerUndo`) that merges the deleted set back via `restoreRemovedSet` without overwriting sets logged during the Undo window (and reverses any drop-set promotion when nothing else changed). Deleting an exercise's last set keeps its card on screen, empty, with the cursor in its reps box (`emptiedBy`), until **Remove** or leaving the day.
 - The entry row under the sets: weight (in the shown unit, filled with the last weight used) and reps, then **Add** (or Enter). The reps box takes rep notation for one set (8, 7.4H, 10R:7L, d6), or several sets at once as `3x10` (3 sets of 10, 1-20 sets), optionally with the weight after `@` (`3x10 @ 135`, `5x5 @ 100 kg`; a unit written there beats the shown one). Text that reads as neither gets a red border and adds nothing. One Add at a time per card: a double tap on Add (or Enter pressed twice) while the first is still saving is dropped (`singleFlight`, the sheets' guard); **+ Add set** shares the same guard. RIR is not asked for: a hard set (H) is saved with 0 in reserve, others with none (`parseSetEntry`, `entrySets`).
-- **+ Add set (...)** copies the exercise's last set; **Remove** takes the exercise and its sets off the day (confirm when it has sets) and offers an Undo bar (`restoreRemovedExercise`) that restores the sets without overwriting concurrent edits.
+- **+ Add set (...)** copies the exercise's last working set on this date. **Remove** takes the exercise and its sets off the day, with confirmation for logged sets. Undo (`restoreRemovedExercise`) restores the sets while preserving concurrent edits.
 - **+ Add exercise** opens a sheet: every library and owner exercise, the most used first (number of sessions it is in, counting plan sessions, day logs, Liftlog and history imports; the most recently used breaks a tie; then by name; the hint "Your most used exercises first." shows only once there are sessions), with a search where every typed word starts a word of the name (`pickerList`). A typed name that matches no exercise offers **Add "<name>"**, which saves an owner exercise in the `exercises` store with the same id scheme as the history import (`x-` plus a slug, a hash for names the slug cannot spell, a counter when another name has the slug; `ownerExerciseId`); a name already known (any case) picks that exercise instead. An added exercise shows its card straight away, with the cursor in its reps box; it is stored once it has a set. Cards with no sets live only in memory and go when you leave the day (`logCardOrder`).
 - Plan, Liftlog and history sessions on that day show as read-only cards (delete them under Progress & records > History). A plan session in progress shows a Continue link.
 - **Earlier**: the days before the shown one with any sets, newest first, one line each like "Bench press, Back squat, Barbell row +2 more · 9 sets" (`groupDays`, `daySummary`); tap one to open it. Ten at first, then Show more days.
+
+**Use a past workout** stages selected exercises as blank cards. Exercises already logged or staged on the destination date are unavailable. This leaves completed sessions unchanged.
+
+The dated reference matches the next working set by position on the latest earlier day with that exercise, falling back to its last working set. Drop sets do not advance the count. Tap the reference to see sets from up to five earlier dates. **Use** fills weight and reps, including the bodyweight choice where applicable. Effort, notes and drop flags stay with the original. Only **Add** or Enter logs the recalled set.
 
 Adding sets tells screen readers the exercise, how many sets, the load and the day's set count (`logAddedMessage`).
 
@@ -93,7 +97,7 @@ How the owner writes a set, read by `parseReps` the same way in the reps box and
 
 The reps box is strict: any other text is refused. Full-width digits and signs (a Japanese or Chinese keyboard) read as their ASCII forms. An imported log is read leniently, keeping words after the reps as the set's note, but never a second number: "3x10", "8-10" or "12/10" are refused rather than read as 3, 8 or 12 reps. Reps must be above 0 and under 1000.
 
-Genki stores workout loads in pounds and displays them to 0.1 lb. An explicit kg entry is converted to pounds on input. Bodyweight sets (imported) show as `BW`. In-app sets have no bodyweight flag yet: a bodyweight library exercise's weight column is the added load, as before.
+Genki stores workout loads in pounds and displays them to 0.1 lb. An explicit kg entry is converted to pounds on input. Bodyweight sets (imported) show as `BW`. When a previous set carries the bodyweight flag, the day log offers a checkbox to keep it and enter added load.
 
 ## Storage
 

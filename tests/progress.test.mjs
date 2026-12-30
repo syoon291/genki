@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { weekTotals, weekAverages, macroSplit, topFoods, weekCsv, weekCsvName, weekMessage } from "../progress.js";
+import { weekSnapshot, weekTotals, weekAverages, macroSplit, topFoods, weekCsv, weekCsvName, weekMessage } from "../progress.js";
 
 // Made-up entries: base nutrients per unit, amount units eaten.
 const e = (id, date, name, base, amount = 1, extra = {}) => ({ id, date, meal: "lunch", name, source: "my", ref: name, amount, unit: "serving", base, createdAt: `${date}T12:00:00.000Z`, ...extra });
@@ -73,4 +73,57 @@ test("weekCsv has a header and one row a day, blanks for days not logged", () =>
 test("weekMessage says the week and its average", () => {
   assert.equal(weekMessage("Last week", null), "Last week. Nothing logged.");
   assert.equal(weekMessage("This week", { kcal: 1834.6, days: 1 }), "This week. 1835 kcal a day on average over 1 logged day.");
+});
+
+test("week snapshot compares the same elapsed dates and ignores later records", () => {
+  const days = [
+    { date: "2026-11-16", steps: 0 }, { date: "2026-11-17", steps: 500, exerciseKcal: 0 },
+    { date: "2026-11-18", water: 3 }, { date: "2026-11-09", steps: 420 }, { date: "2026-11-15", steps: 1000 },
+  ];
+  const weighIns = [
+    { date: "2026-11-10", kg: 50 }, { date: "2026-11-13", kg: 52 }, { date: "2026-11-16", kg: 51 },
+    { date: "2026-11-16", kg: 53 }, { date: "2026-11-18", kg: 54 },
+  ];
+  const snapshot = weekSnapshot("2026-11-16", "2026-11-18", { entries, weighIns, days });
+  assert.equal(snapshot.elapsed, 3);
+  assert.equal(snapshot.rows.length, 7);
+  assert.deepEqual(snapshot.current.kg, { value: 53.5, days: 2 });
+  assert.deepEqual(snapshot.previous.kg, { value: 50, days: 1 });
+  assert.deepEqual(snapshot.current.kcal, { value: (565 + 700 + 350) / 3, days: 3 });
+  assert.deepEqual(snapshot.current.protein, { value: (39 + 30 + 9) / 3, days: 3 });
+  assert.deepEqual(snapshot.current.steps, { value: 250, days: 2 });
+  assert.deepEqual(snapshot.previous.steps, { value: 420, days: 1 });
+  assert.deepEqual(snapshot.current.exerciseKcal, { value: 0, days: 1 });
+  assert.equal(snapshot.current.sets, null);
+  assert.equal(snapshot.rows[2].exerciseKcal, null);
+  assert.equal(snapshot.rows[0].steps, 0);
+});
+
+test("a past week includes Sunday, counts distinct training days and keeps scans separate", () => {
+  const workouts = [
+    { id: "d-2026-11-22", sets: [{}, {}] },
+    { id: "other", date: new Date(2026, 10, 22, 10).toISOString(), sets: [{}] },
+    { id: "d-2026-11-20", sets: [{}] },
+    { id: "d-2026-11-19", sets: [] },
+  ];
+  const bodyScans = [{ date: "2026-11-17", weightKg: 72 }, { date: "2026-11-17", weightKg: 71 }];
+  const snapshot = weekSnapshot("2026-11-17", "2026-11-24", { workouts, bodyScans });
+  assert.equal(snapshot.elapsed, 7);
+  assert.equal(snapshot.rows[6].sets, 3);
+  assert.equal(snapshot.rows[3].sets, null);
+  assert.equal(snapshot.rows[1].scans, 2);
+  assert.deepEqual(snapshot.current.sets, { value: 4, days: 2 });
+  assert.equal(snapshot.current.kg, null);
+  assert.equal(snapshot.current.kcal, null);
+  assert.equal(snapshot.previous.sets, null);
+  assert.equal(weekMessage("Last week", null, snapshot.rows), "Last week. Records on 3 days.");
+});
+
+test("a year boundary and empty history leave no invented averages", () => {
+  const snapshot = weekSnapshot("2027-01-01", "2027-01-01", {});
+  assert.equal(snapshot.elapsed, 5);
+  assert.equal(snapshot.rows[0].date, "2026-12-28");
+  assert.equal(snapshot.rows.at(-1).date, "2027-01-03");
+  assert.ok(Object.values(snapshot.current).every((x) => x === null));
+  assert.equal(weekMessage("This week", null, snapshot.rows), "This week. Nothing logged.");
 });

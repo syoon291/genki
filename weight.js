@@ -45,9 +45,20 @@ export function averageEnding(sorted, end, days = AVG_DAYS) {
 }
 
 // Each weigh-in with its trailing 7-day average: [{ date, kg, avg }], oldest first.
-export function trend(list) {
+export function trend(list, { coverage = false } = {}) {
   const sorted = sortWeighIns(list);
-  return sorted.map((w) => ({ date: w.date, kg: w.kg, avg: averageEnding(sorted, w.date) }));
+  let first = 0;
+  return sorted.map(({ date, kg }, i) => {
+    // At most seven distinct dates. Sum just this window in date order so
+    // a long import costs one pass and matches averageEnding exactly.
+    const start = shiftDay(date, 1 - AVG_DAYS);
+    while (sorted[first].date < start) first++;
+    let sum = 0;
+    for (let j = first; j <= i; j++) sum += sorted[j].kg;
+    const days = i - first + 1;
+    const point = { date, kg, avg: sum / days };
+    return coverage ? { ...point, days } : point;
+  });
 }
 
 // The numbers the weight card shows. `today` is a day key.

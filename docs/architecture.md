@@ -26,9 +26,9 @@ The product plan and its decisions live in the owner's knowledge hub, not here. 
 | Barcode and voice | `barcode.js`, `openfoodfacts.js`, `scan-view.js` | The bundled barcode decoder and the Open Food Facts lookup (pure, unit-tested), the scanner screen and voice search. See [nutrition.md](nutrition.md#barcode-scan) |
 | Weight | `weight.js`, `weight-view.js`, `scans.js`, `scans-view.js` | Weigh-in maths and CSV parsing (pure, unit-tested), the Today tab's weight card, chart and sheets; body scans (InBody-style printouts, kept apart from the weigh-ins) on the Progress tab. See [weight.md](weight.md) |
 | Workouts | `workouts.js`, `workouts-view.js` | Workout maths, rep notation, the Liftlog migration and the workout history import (pure, unit-tested), the Workouts tab (the free-form day log first, plans behind a bottom row), the rest timer and the Today tab's workout card. See [workouts.md](workouts.md) |
-| Progress | `progress.js`, `progress-view.js` | Week totals, averages, macro split, foods highest in and the week CSV (pure, unit-tested), the Progress tab. See [progress.md](progress.md) |
+| Progress | `progress.js`, `progress-view.js` | Weekday comparisons, daily records, macro split, top foods and the week CSV (pure, unit-tested), the Progress tab. See [progress.md](progress.md) |
 | Exercise | `trackers.js`, `trackers-view.js` | Exercise calories, steps and net calories. Older water and fasting records stay in backups, not in the active interface. |
-| Field Guide | `notes.js`, `notes-view.js` | Today starts with the daily reminder. The header book opens the full notes; the tip opens its source chapter. |
+| Field Guide | `notes.js`, `notes-view.js` | Today starts with a collapsed daily tip. Tap its title to read it, **Open notes** for the source chapter or the header book for the full guide. Expansion survives a redraw and resets on a new day. |
 | Store | `db.js` | IndexedDB wrapper: versioned upgrades, get/put/delete, dump and atomic replace; the separate device-only database for the sync token. See [data-flow.md](data-flow.md) |
 | Sync | `sync.js`, `merge.js`, `sync-view.js` | GitHub Contents API calls for `app/latest.json` in the private genki-data repo (pure, unit-tested with a mocked fetch), the record-by-record merge with tombstones (pure), the Sync section of the Data & backup sheet and the daily sync. See [sync.md](sync.md) |
 | Accounts | `account.js`, `account-view.js`, `account-config.js` | Invite-only sign-in by emailed code and the account sync (pure, unit-tested with a mocked backend), the Account section of the Data & backup sheet and its daily sync; the config holds only the project address and publishable key. See [accounts.md](accounts.md) |
@@ -103,7 +103,7 @@ How they relate: `index.html` loads `styles.css` and `app.js` (an ES module), wh
 | [Nutrition](nutrition.md) | Targets, the food log, adding food, the bundled food tables and their sources |
 | [Weight](weight.md) | Weigh-ins, the 7-day average, progress to goal, the chart, CSV import, body scans |
 | [Workouts](workouts.md) | The free-form day log, plans, set logging and rep notation, progression, PRs and charts, the Liftlog migration, the workout history import |
-| [Progress](progress.md) | The Progress tab: week views, foods highest in, the week CSV export |
+| [Progress](progress.md) | Week comparisons, day review, top foods and the week CSV export |
 | [Coach history](coach.md) | Retired cards and existing food entries |
 | [Day trackers](trackers.md) | Exercise and net calories; legacy trackers |
 | [Data Flow](data-flow.md) | The IndexedDB store, upgrades, the backup file format, export and import, the device-only store |

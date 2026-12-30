@@ -10,6 +10,75 @@ const nf1 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 export const int = (n) => nf0.format(Math.round(n));
 export const dec1 = (n) => nf1.format(Math.round(n * 10) / 10);
 
+// Match the displayed whole numbers, including a valid zero-gram target.
+export function targetBar(value, target, cls = "") {
+  const shown = Math.round(value);
+  const goal = Math.round(target);
+  const over = shown > goal;
+  const pct = goal > 0 ? Math.min(100, (shown / goal) * 100) : over ? 100 : 0;
+  return `<div class="bar ${cls}${over ? " over" : ""}" aria-hidden="true"><span style="width:${pct.toFixed(1)}%"></span></div>`;
+}
+
+// Same lower bound as workout history imports. It is a Monday, so day and
+// week navigation stop together and date keys keep four-digit years.
+const FIRST_DAY = "1900-01-01";
+
+// Keep the date visible when navigating backward. The center button is a
+// shortcut home, so its label stays short even in a cross-year week.
+export function periodHeading(title, prefix, date, today, end = null) {
+  const week = !!end;
+  const period = week ? "week" : "day";
+  const current = date <= today && today <= (end ?? date);
+  const home = week ? "This week" : "Today";
+  const format = (key, showYear) => {
+    const [y, m, d] = key.split("-").map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+      month: "short", day: "numeric", weekday: week ? undefined : "short",
+      year: showYear ? "numeric" : undefined,
+    });
+  };
+  const crossesYear = week && date.slice(0, 4) !== end.slice(0, 4);
+  const label = format(date, crossesYear || (!week && date.slice(0, 4) !== today.slice(0, 4))) +
+    (week ? ` – ${format(end, crossesYear || end.slice(0, 4) !== today.slice(0, 4))}` : "");
+  return `<div class="title-row">
+    <div><h2>${esc(title)}</h2>
+      <button type="button" class="period-pick" data-act="${prefix}-date" aria-label="Choose ${period}, showing ${esc(label)}">
+        <span class="period-date">${esc(label)}</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="3"/><path d="M8 3v4m8-4v4M4 10h16M8 14h2m4 0h2"/></svg>
+      </button>
+    </div>
+    <div class="day-nav" role="group" aria-label="Choose ${period}">
+      <button type="button" class="icon-btn" data-act="${prefix}-prev" aria-label="Previous ${period}" ${date <= FIRST_DAY ? "disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <button type="button" class="day-label" data-act="${prefix}-${week ? "now" : "today"}" ${current ? "disabled" : ""} aria-label="${current ? home : "Go to " + home.toLowerCase()}">${home}</button>
+      <button type="button" class="icon-btn" data-act="${prefix}-next" aria-label="Next ${period}" ${(end ?? date) >= today ? "disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+    </div>
+  </div>`;
+}
+
+// Keep daily and weekly history reachable without many previous-day taps.
+export function openDatePicker(date, today, pick, weekly = false) {
+  openPanel(`<div class="sheet-head"><h2 id="panel-title">Jump to date</h2>${closeBtn}</div>
+    <form class="form" id="jump-date">
+      <label class="field"><span>${weekly ? "Any day in the week" : "Date"}</span>
+        <input name="date" type="date" value="${esc(date)}" min="${FIRST_DAY}" max="${esc(today)}" required>
+      </label>
+      <button class="btn" type="submit">Show ${weekly ? "week" : "day"}</button>
+      <p class="msg bad" role="alert"></p>
+    </form>`, {
+    submit: async (form) => {
+      const field = form.elements.date;
+      const selected = field.value;
+      if (!field.checkValidity() || !/^\d{4}-\d{2}-\d{2}$/.test(selected) || selected < FIRST_DAY || selected > today) {
+        form.querySelector(".msg").textContent = "Pick a date from 1900 through today.";
+        field.focus();
+        return;
+      }
+      await closeForNavigation();
+      await pick(selected);
+    },
+  });
+}
+
 // Tell screen readers what just changed in the view, through the one polite
 // live region in index.html (#announcer). It sits outside #view, so a
 // re-render never replaces it. Emptying it first and filling it a moment
@@ -151,6 +220,17 @@ export function swapPanel(html, h) {
 export function closePanel() {
   const d = dialog();
   if (d.open) d.close();
+}
+
+// The document's close listener applies any midnight change deferred while
+// the sheet was open. Apply an explicit choice only once that has happened.
+export async function closeForNavigation() {
+  const d = dialog();
+  if (!d.open) return;
+  await new Promise(resolve => {
+    d.addEventListener("close", resolve, { once: true });
+    d.close();
+  });
 }
 
 export function panelEl() { return panel(); }
