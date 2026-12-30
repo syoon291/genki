@@ -23,6 +23,12 @@ Focus survives a re-render: a view replaces its HTML on every change, so `render
 | Workouts | The day log, like Nutrition's: a day at a time, a card per exercise with its sets, + Add exercise, earlier days in one line each; quiet rows at the bottom for Progress & records, Export & import, and Plans & programs (ported from Liftlog). See [workouts.md](workouts.md) |
 | Progress | One week at a time: Overview, Calories, Macros, Nutrients and Weight views, foods highest in a macro, and Export week (CSV). See [progress.md](progress.md) |
 
+### Dates and unfinished entries
+
+Nutrition and Workouts show a day. Progress shows a week. Tap the date or range to pick a date from January 1, 1900 through today. The arrows step one period. **Today** and **This week** return to the current period. The selection stays out of the URL.
+
+At local midnight and on resume, `refreshDate()` checks for a new day. An open dialog defers the change so its save stays on the date shown. A date chosen in the picker or day review takes effect after that deferred change. Earlier dates stay selected. A workout with staged exercises, unfinished inputs, an open drop drawer or a pending Add keeps its date and fields. The heading updates without replacing the focused input. While a new day loads, the diary and workout log ignore actions on the previous day's entries.
+
 If IndexedDB cannot be opened (private browsing in some browsers, storage blocked), every tab shows a "Storage is unavailable" banner and nothing is saved.
 
 ## Screen-reader announcements
@@ -31,10 +37,11 @@ A view's re-render replaces its HTML, so a change in the view would go unspoken.
 
 | When | What is read (builder) |
 |------|------------------------|
-| Food added (search, recently logged, quick add, a saved meal, repeat the day before; "on 3 days" when several), an entry saved or removed | What happened, then the day's calories and protein against the targets (`dayTotalsMessage` in `nutrition.js`) |
+| Food added by search, recently logged, quick add or a saved meal, or an entry saved or removed | What happened, then the day's calories and protein against the targets (`dayTotalsMessage` in `nutrition.js`) |
+| Repeat food saved | How many foods were added, the destination date and when Undo is available |
 | Weigh-in saved or deleted | What happened, then the 7-day average (`weighInMessage` in `weight.js`) |
 | Exercise saved or cleared | The day’s exercise and net calories (`exerciseMessage` in `trackers.js`) |
-| Moved to another week on the Progress tab | The week and its average calories (`weekMessage` in `progress.js`) |
+| Moved to another week on the Progress tab | The week and its average calories, or days with records when no food was logged (`weekMessage` in `progress.js`) |
 | A set ticked done or undone; a session finished | The exercise, set number, weight × reps and rest; or the session's sets and new PRs (`setMessage`, `sessionSavedMessage` in `workouts.js`) |
 | Sets added to the workout day log (Add, "3x10", Add set); a set or exercise changed or removed | The exercise, sets added, weight × reps and the day's set count (`logAddedMessage` in `workouts.js`); or what was changed |
 

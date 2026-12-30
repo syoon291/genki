@@ -19,7 +19,7 @@ A merge to `main` is the release: the deploy job publishes that artifact and the
 
 ## How updates reach the phone
 
-The service worker (`sw.js`) caches the app shell in `genki-v16` on install. Other Pages apps share the origin's cache storage. Genki reads and writes only its current cache. On activation it removes only earlier numbered Genki caches, leaving newer versions, similar names and other apps' caches intact.
+The service worker (`sw.js`) caches the app shell in `genki-v17` on install. Other Pages apps share the origin's cache storage. Genki reads and writes only its current cache. On activation it removes only earlier numbered Genki caches, leaving newer versions, similar names and other apps' caches intact.
 
 The worker handles GET requests under its registration scope **network first**. It revalidates past Pages' HTTP cache and saves responses with status 200. Sibling sites, sync requests and barcode lookups bypass the worker.
 

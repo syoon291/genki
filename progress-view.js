@@ -1,14 +1,19 @@
 // The Progress tab: a week at a glance (Overview), then Calories, Macros,
 // Nutrients and Weight views of the same week, with week navigation and a CSV
-// export of the shown week. It only reads: nothing here is stored, so the
-// view and the week reset on reload. The maths lives in progress.js.
+// export of the shown week. Day actions open the original log or editor.
+// The view and week reset on reload. The maths lives in progress.js.
 import * as db from "./db.js";
-import { dayKey, shiftDay, weekDays, targets, profileProblems, kgToLb } from "./nutrition.js";
-import { summary, sortWeighIns, round1 } from "./weight.js";
+import { dayKey, shiftDay, weekDays, MEALS, byMeal, sumEntries, targets, profileProblems, kgToLb } from "./nutrition.js";
+import { summary, round1 } from "./weight.js";
 import { EXTRAS } from "./foods.js";
-import { MACROS, weekTotals, weekAverages, macroSplit, topFoods, weekCsv, weekCsvName, weekMessage } from "./progress.js";
-import { esc, int, dec1, announce } from "./ui.js";
+import { MACROS, hasRecord, weekSnapshot, weekTotals, weekAverages, macroSplit, topFoods, weekCsv, weekCsvName, weekMessage } from "./progress.js";
+import { esc, periodHeading, openDatePicker, targetBar, int, dec1, announce, openPanel, panelEl, closeForNavigation, closeBtn } from "./ui.js";
 import { scansCard, scanLine, scanUnit } from "./scans-view.js";
+import { sessionDay, exLabel } from "./workouts.js";
+import { handleTrackerClick } from "./trackers-view.js";
+import { handleWeightClick } from "./weight-view.js";
+import { showNutritionDay } from "./nutrition-view.js";
+import { showLog } from "./workouts-view.js";
 
 let rerender = () => {};
 export function setProgressRerender(fn) { rerender = fn; }
@@ -21,6 +26,7 @@ const MODES = [
   { id: "weight", label: "Weight" },
 ];
 let mode = "overview";
+let weekAnnouncement = "";
 let week = null; // the Monday of the shown week; null follows the current week
 let topMacro = "carbs";
 
@@ -42,28 +48,26 @@ function weekLabel(start) {
 
 const signed = (n) => `${n >= 0.05 ? "+" : n <= -0.05 ? "−" : "±"}${Math.abs(n).toFixed(1)}`;
 
-function bar(value, target, cls = "") {
-  const pct = target > 0 ? Math.min(100, (value / target) * 100) : 0;
-  const over = target > 0 && value > target;
-  return `<div class="bar ${cls}${over ? " over" : ""}" aria-hidden="true"><span style="width:${pct.toFixed(1)}%"></span></div>`;
-}
-
 async function load() {
   const start = shownWeek();
   const days = weekDays(start);
-  const [profile, lists, weighIns, scans, unit, rawWeightUnit] = await Promise.all([
+  const [profile, batch, unit, rawWeightUnit] = await Promise.all([
     db.getMeta("profile", null),
-    Promise.all(days.map((d) => db.getByIndex("entries", "date", d))),
-    db.getAll("weighIns"),
-    db.getAll("bodyScans"),
+    db.readBatch(["weighIns", "bodyScans", "days", "workouts"], {
+      entries: { index: "date", lower: shiftDay(start, -7), upper: days[6] },
+    }),
     scanUnit(),
     db.getMeta("weightViewUnit", "lb"),
   ]);
-  const entries = lists.flat();
+  const entries = batch.entries.filter((e) => days.includes(e.date));
   const t = profile && !profileProblems(profile).length ? targets(profile) : null;
-  const wk = weekTotals(entries, start);
+  const snapshot = weekSnapshot(start, dayKey(), batch);
+  const wk = snapshot.rows;
   const weightUnit = rawWeightUnit === "kg" ? "kg" : "lb";
-  return { start, days, profile, t, entries, wk, avg: weekAverages(wk), weighIns, scans, scanUnit: unit, weightUnit };
+  return {
+    start, days, profile, t, entries, wk, avg: weekAverages(wk), snapshot,
+    weighIns: batch.weighIns, scans: batch.bodyScans, scanUnit: unit, weightUnit,
+  };
 }
 
 // ---------- the tab ----------
@@ -71,26 +75,18 @@ async function load() {
 export async function progressView() {
   const d = await load();
   const today = dayKey();
-  const label = weekLabel(d.start);
-  const isNow = d.start === monday(today);
+  if (d.start === shownWeek()) weekAnnouncement = weekMessage(weekLabel(d.start), d.avg, d.wk);
   const body = { overview, calories, macros, nutrients, weight }[mode](d);
   const logged = d.avg?.days ?? 0;
   return `
-    <div class="title-row">
-      <h2>Progress</h2>
-      <div class="day-nav">
-        <button type="button" class="icon-btn" data-act="p-prev" aria-label="Previous week"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-        <button type="button" class="day-label week-label" data-act="p-now" ${isNow ? "disabled" : ""} aria-label="${esc(label)}${isNow ? "" : ", go to this week"}">${esc(label)}</button>
-        <button type="button" class="icon-btn" data-act="p-next" aria-label="Next week" ${isNow ? "disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
-      </div>
-    </div>
+    ${periodHeading("Progress", "p", d.start, today, shiftDay(d.start, 6))}
     <div class="range modes" role="group" aria-label="Show">
       ${MODES.map((m) => `<button type="button" data-act="p-mode" data-mode="${m.id}" aria-pressed="${m.id === mode}">${m.label}</button>`).join("")}
     </div>
     ${body}
     <div class="export">
       <button type="button" class="btn ghost" data-act="p-export" data-week="${d.start}" ${logged ? "" : "disabled"}>Export week (CSV)</button>
-      <p class="hint">${logged ? `One row a day, ${esc(fmtDay(d.start))} to ${esc(fmtDay(shiftDay(d.start, 6)))}: kcal, protein, carbs, fat and fiber.` : "Nothing logged this week to export."}</p>
+      <p class="hint">${logged ? `One row a day, ${esc(fmtDay(d.start))} to ${esc(fmtDay(shiftDay(d.start, 6)))}: kcal, protein, carbs, fat and fiber.` : "No food logged this week to export."}</p>
     </div>`;
 }
 
@@ -98,15 +94,146 @@ const loggedLine = (avg) => (avg ? `over ${avg.days} logged ${avg.days === 1 ? "
 
 // ---------- overview ----------
 
+function shortRange(start, count) {
+  const end = shiftDay(start, count - 1);
+  if (start === end) return fmtDay(start);
+  const crossesMonth = start.slice(0, 7) !== end.slice(0, 7);
+  const opts = crossesMonth ? undefined : { day: "numeric" };
+  return `${fmtDay(start).replaceAll(" ", "\u00a0")}–${crossesMonth ? "\u200b" : ""}${fmtDay(end, opts).replaceAll(" ", "\u00a0")}`;
+}
+
 function overview(d) {
-  return `
-    <h3>Calories</h3>
-    ${calorieCard(d)}
-    <h3>Weight</h3>
-    ${weightSummary(d)}
-    ${scanLine(d.scans, d.scanUnit)}
-    <h3>Macros</h3>
-    ${macroAverages(d)}`;
+  const { current, previous, elapsed } = d.snapshot;
+  const u = d.weightUnit;
+  const metrics = [
+    ["kg", "Weight", u, (v) => kg1.format(toW(v, u))],
+    ["kcal", "Calories", "kcal", int],
+    ["protein", "Protein", "g", int],
+    ["steps", "Steps", "", int],
+    ["exerciseKcal", "Exercise", "kcal", int],
+    ["sets", "Total sets", "", int],
+  ].filter(([k]) => current[k] || previous[k]);
+  const cell = (x, format) => x
+    ? `<strong>${format(x.value)}</strong><span class="hint">${x.days} ${x.days === 1 ? "day" : "days"}</span>`
+    : `<span class="muted" aria-label="Not logged">—</span>`;
+  const span = elapsed > 1 ? `${weekday(d.start)}–${weekday(d.days[elapsed - 1])}` : weekday(d.start);
+  const scans = d.scans.filter((s) => d.days.includes(s.date));
+  const table = metrics.length ? `<div class="card week-compare">
+    <table aria-label="Logged days and values compared with the same weekdays one week earlier">
+      <thead><tr><th scope="col">${esc(span)}</th>
+        <th scope="col">${esc(shortRange(d.start, elapsed))}</th>
+        <th scope="col">${esc(shortRange(shiftDay(d.start, -7), elapsed))}</th>
+      </tr></thead>
+      <tbody>${metrics.map(([k, name, unit, format]) => `<tr>
+        <th scope="row">${name}${unit ? ` <span class="hint">${unit}</span>` : ""}</th>
+        <td>${cell(current[k], format)}</td><td>${cell(previous[k], format)}</td>
+      </tr>`).join("")}</tbody>
+    </table>
+    <p class="hint">Daily averages use logged days only.${current.sets || previous.sets ? " Sets are totals." : ""} A dash means no record.</p>
+  </div>` : "";
+  return `${table ? `<h3>${elapsed < 7 ? "Week so far" : "Week comparison"}</h3>${table}` : ""}
+    ${scanLine(scans, d.scanUnit)}
+    ${reviewList(d)}
+    ${d.avg ? `<h3>Calories</h3>${calorieCard(d)}` : ""}
+    ${d.avg ? `<h3>Macros</h3>${macroAverages(d)}` : ""}`;
+}
+
+const count = (n, unit) => `${int(n)} ${unit}${n === 1 ? "" : "s"}`;
+const arrow = `<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>`;
+
+function reviewList(d) {
+  const today = dayKey();
+  const items = d.wk.slice(0, d.snapshot.elapsed).map((row) => {
+    const date = row.date;
+    const top = [
+      row.kg !== null ? `${kg1.format(toW(row.kg, d.weightUnit))} ${d.weightUnit}` : "",
+      row.n ? `${int(row.n.kcal)} kcal` : "",
+    ].filter(Boolean);
+    const details = [
+      row.steps !== null ? count(row.steps, "step") : "",
+      row.exerciseKcal !== null ? `${int(row.exerciseKcal)} kcal burned` : "",
+      row.sets ? count(row.sets, "set") : "",
+      row.scans ? count(row.scans, "scan") : "",
+    ].filter(Boolean);
+    return `<li><button type="button" class="entry review-day" data-act="p-day" data-date="${date}" aria-haspopup="dialog">
+      <span class="review-date"${date === today ? ' aria-current="date"' : ""}><span>${esc(weekday(date))}</span>${esc(fmtDay(date, { day: "numeric" }))}</span>
+      <span class="entry-name">${top.length ? `<strong>${esc(top.join(" · "))}</strong>` : ""}
+        ${details.length ? `<span class="${top.length ? "hint" : ""}">${esc(details.join(" · "))}</span>` : ""}
+        ${!hasRecord(row) ? `<span class="muted">No entries</span>` : ""}
+      </span>${arrow}
+    </button></li>`;
+  }).join("");
+  return `<h3>Review a day</h3><ul class="entries review-list">${items}</ul>`;
+}
+
+function dayActions(date, batch, unit, scanDisplayUnit) {
+  const w = batch.weighIns.find((r) => r.date === date);
+  const rec = batch.days.find((r) => r.date === date);
+  const entries = batch.entries.filter((r) => r.date === date);
+  const meals = byMeal(entries);
+  const food = MEALS.filter((m) => meals[m.id].entries.length)
+    .map((m) => `${m.label} ${int(meals[m.id].totals.kcal)} kcal`);
+  const activity = [
+    rec?.steps != null ? count(rec.steps, "step") : "",
+    rec?.exerciseKcal != null ? `${int(rec.exerciseKcal)} kcal burned` : "",
+  ].filter(Boolean);
+  const sets = batch.workouts.filter((s) => sessionDay(s) === date).flatMap((s) => s.sets);
+  const names = Object.fromEntries(batch.exercises.map((e) => [e.id, e.name]));
+  const exercises = [...new Set(sets.map((x) => x.exId))].map((id) => exLabel(id, names));
+  const action = (id, title, text) => `<li><button type="button" class="entry" data-act="${id}" data-date="${date}">
+    <span class="entry-name"><strong>${esc(title)}</strong><span class="hint">${esc(text)}</span></span>${arrow}
+  </button></li>`;
+  const scans = batch.bodyScans.filter((s) => s.date === date);
+  return `<ul class="entries review-actions">
+    ${action("review-weight", w ? "Edit weigh-in" : "Log weight", w ? `${kg1.format(toW(w.kg, unit))} ${unit} · ${otherW(w.kg, unit)}` : "No weigh-in")}
+    ${action("review-food", food.length ? `Nutrition · ${int(sumEntries(entries).kcal)} kcal` : "Log food", food.join(" · ") || "No meals logged")}
+    ${action("review-exercise", activity.length ? "Edit exercise" : "Log exercise", activity.join(" · ") || "Steps or calories burned")}
+    ${action("review-workout", sets.length ? `Workouts · ${count(sets.length, "set")}` : "Log a workout", exercises.join(", ") || "No sets logged")}
+  </ul>${scanLine(scans, scanDisplayUnit)}`;
+}
+
+// A day opens with fresh local records. The log and edit flows own all writes.
+async function openDay(date) {
+  if (!weekDays(shownWeek()).includes(date) || date > dayKey()) return;
+  const label = fmtDay(date, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+  openPanel(`<div class="sheet-head"><h2 id="panel-title">${esc(label)}</h2>${closeBtn}</div>
+    <div id="day-review"><p class="hint" role="status">Loading entries…</p></div>`, {
+    click: async (act, el) => {
+      if (act === "review-weight") await handleWeightClick("w-edit-point", el);
+      if (act === "review-exercise") await handleTrackerClick("t-exercise", el);
+      if (act === "review-food" || act === "review-workout") {
+        await closeForNavigation();
+        if (act === "review-food") showNutritionDay(date); else showLog(date);
+        location.hash = act === "review-food" ? "nutrition" : "workouts";
+      }
+      if (act === "review-retry") await openDay(date);
+    },
+  });
+  const target = panelEl().querySelector("#day-review");
+  try {
+    const [batch, rawUnit, scanDisplayUnit] = await Promise.all([
+      db.readBatch(["weighIns", "days", "workouts", "exercises", "bodyScans"], {
+        entries: { index: "date", lower: date, upper: date },
+      }),
+      db.getMeta("weightViewUnit", "lb"), scanUnit(),
+    ]);
+    target.innerHTML = dayActions(date, batch, rawUnit === "kg" ? "kg" : "lb", scanDisplayUnit);
+  } catch (err) {
+    console.warn("genki: day review failed", err);
+    target.innerHTML = `<p role="alert">Couldn’t load this day.</p><button type="button" class="btn ghost" data-act="review-retry">Try again</button>`;
+  }
+}
+
+function calorieBalance(value, target, summary = false) {
+  if (!target) return "";
+  const diff = Math.round(value) - target.kcal;
+  const color = diff > 0 ? " over-text" : "";
+  const direction = diff > 0 ? "over" : "under";
+  if (diff === 0) return `<span class="hint">At target</span>`;
+  const amount = int(Math.abs(diff));
+  return summary
+    ? `<span class="sum-left${color}">${amount}</span><span class="hint"> ${direction}</span>`
+    : `<span class="hint${color}">${amount} ${direction}</span>`;
 }
 
 function calorieCard(d, { list = false } = {}) {
@@ -114,13 +241,13 @@ function calorieCard(d, { list = false } = {}) {
   const head = avg
     ? `<div class="sum-row">
         <div><span class="stat-label">Daily average</span><span class="sum-big">${int(avg.kcal)}</span>${t ? `<span class="muted"> / ${int(t.kcal)}</span>` : `<span class="muted"> kcal</span>`}</div>
-        <div class="right">${t ? `<span class="sum-left${avg.kcal > t.kcal ? " over-text" : ""}">${int(Math.abs(t.kcal - avg.kcal))}</span><span class="hint"> ${avg.kcal > t.kcal ? "over" : "under"}</span>` : ""}</div>
+        <div class="right">${calorieBalance(avg.kcal, t, true)}</div>
       </div>
       <p class="hint">${loggedLine(avg)}${t ? "" : ". Set up your profile in Nutrition for a target"}.</p>`
     : `<div class="week-start">
         <strong>No meals logged this week</strong>
         <p class="small muted">${esc(fmtDay(d.start))} – ${esc(fmtDay(d.days[6]))} · A bar appears for each day you log food.</p>
-        <a href="#nutrition">Open nutrition</a>
+        <a href="#nutrition" data-act="p-diary" data-date="${d.days[d.snapshot.elapsed - 1]}">Open nutrition</a>
       </div>`;
   return `<div class="card prog">
     ${head}
@@ -135,19 +262,19 @@ function kcalChart(d) {
   const { wk, t } = d;
   const today = dayKey();
   const max = Math.max(t ? t.kcal * 1.15 : 0, ...wk.map((x) => (x.n ? x.n.kcal * 1.08 : 0)), 500);
-  const step = [250, 500, 1000, 2000].find((s) => max / s <= 4) ?? 2000;
+  const step = [250, 500, 1000, 2000].find((s) => max / s <= 4) ?? Math.ceil(max / 4000) * 1000;
   const top = Math.ceil(max / step) * step;
   const ph = CH - CP.t - CP.b;
   const y = (v) => CP.t + (1 - v / top) * ph;
   const bw = (CW - CP.l - CP.r) / 7;
   const f = (n) => n.toFixed(1);
   const ticks = [];
-  for (let v = 0; v <= top; v += step) ticks.push(`<line class="grid" x1="${CP.l}" x2="${CW - CP.r}" y1="${f(y(v))}" y2="${f(y(v))}"/><text class="tick" x="${CP.l - 6}" y="${f(y(v) + 4)}" text-anchor="end">${v >= 1000 ? `${v / 1000}k` : v}</text>`);
+  for (let v = 0; v <= top && ticks.length < 5; v += step) ticks.push(`<line class="grid" x1="${CP.l}" x2="${CW - CP.r}" y1="${f(y(v))}" y2="${f(y(v))}"/><text class="tick" x="${CP.l - 6}" y="${f(y(v) + 4)}" text-anchor="end">${v >= 1000 ? `${v / 1000}k` : v}</text>`);
   const bars = wk.map((x, i) => {
     const cx = CP.l + i * bw;
     const lbl = `<text class="tick${x.date === today ? " now" : ""}" x="${f(cx + bw / 2)}" y="${CH - 6}" text-anchor="middle">${esc(weekday(x.date))}</text>`;
     if (!x.n) return lbl;
-    const over = t && x.n.kcal > t.kcal;
+    const over = t && Math.round(x.n.kcal) > t.kcal;
     return `<rect class="kcal-bar${over ? " over" : ""}" x="${f(cx + bw * 0.2)}" y="${f(y(x.n.kcal))}" width="${f(bw * 0.6)}" height="${f(Math.max(0, y(0) - y(x.n.kcal)))}" rx="6"/>${lbl}`;
   }).join("");
   const target = t ? `<line class="target-line" x1="${CP.l}" x2="${CW - CP.r}" y1="${f(y(t.kcal))}" y2="${f(y(t.kcal))}"/>` : "";
@@ -162,12 +289,12 @@ function kcalChart(d) {
 function dayList(d) {
   const { wk, t } = d;
   const rows = wk.map((x) => {
-    let right = `<span class="hint">Not logged</span>`;
-    if (x.n) {
-      const diff = t ? t.kcal - x.n.kcal : null;
-      right = `${int(x.n.kcal)}${diff === null ? "" : `<span class="hint${diff < 0 ? " over-text" : ""}">${int(Math.abs(diff))} ${diff < 0 ? "over" : "under"}</span>`}`;
-    }
-    return `<li class="day-row"><span class="entry-name">${esc(weekday(x.date, "long"))}<span class="hint">${esc(fmtDay(x.date))}</span></span><span class="entry-num">${right}</span></li>`;
+    const right = x.n ? `${int(x.n.kcal)}${calorieBalance(x.n.kcal, t)}`
+      : `<span class="hint">${x.date > dayKey() ? "Upcoming" : "Not logged"}</span>`;
+    const body = `<span class="entry-name">${esc(weekday(x.date, "long"))}<span class="hint">${esc(fmtDay(x.date))}</span></span><span class="entry-num">${right}</span>`;
+    return x.date <= dayKey()
+      ? `<li><button type="button" class="day-row" data-act="p-day" data-date="${x.date}">${body}${arrow}</button></li>`
+      : `<li class="day-row muted">${body}</li>`;
   }).join("");
   const total = wk.reduce((s, x) => s + (x.n?.kcal ?? 0), 0);
   return `<ul class="entries days-list">${rows}</ul>
@@ -207,28 +334,35 @@ function weightSummary(d) {
 
 function weight(d) {
   const u = d.weightUnit || "lb";
-  const sorted = sortWeighIns(d.weighIns);
-  const inWeek = new Map(sorted.filter((w) => d.days.includes(w.date)).map((w) => [w.date, w.kg]));
-  const mean = (list) => (list.length ? list.reduce((s, v) => s + v, 0) / list.length : null);
-  const thisAvg = mean([...inWeek.values()]);
-  const prevDays = weekDays(shiftDay(d.start, -7));
-  const prevAvg = mean(sorted.filter((w) => prevDays.includes(w.date)).map((w) => w.kg));
-  const rows = d.days.map((day) => `<li class="day-row"><span class="entry-name">${esc(weekday(day, "long"))}<span class="hint">${esc(fmtDay(day))}</span></span><span class="entry-num">${inWeek.has(day) ? `${kg1.format(toW(inWeek.get(day), u))} ${u}<span class="hint">${esc(otherW(inWeek.get(day), u))}</span>` : `<span class="hint">No weigh-in</span>`}</span></li>`).join("");
+  const { current, previous, elapsed } = d.snapshot;
+  const inWeek = new Map(d.wk.filter((w) => w.kg !== null).map((w) => [w.date, w.kg]));
+  const thisAvg = current.kg?.value ?? null;
+  const prevAvg = previous.kg?.value ?? null;
+  const rows = d.days.map((day) => {
+    const value = inWeek.has(day)
+      ? `${kg1.format(toW(inWeek.get(day), u))} ${u}<span class="hint">${esc(otherW(inWeek.get(day), u))}</span>`
+      : `<span class="hint">${day > dayKey() ? "Upcoming" : "No weigh-in"}</span>`;
+    const body = `<span class="entry-name">${esc(weekday(day, "long"))}<span class="hint">${esc(fmtDay(day))}</span></span>
+      <span class="entry-num">${value}</span>`;
+    return day <= dayKey()
+      ? `<li><button type="button" class="day-row" data-act="w-edit-point" data-date="${day}">${body}${arrow}</button></li>`
+      : `<li class="day-row muted">${body}</li>`;
+  }).join("");
   const weekCard = `<div class="card prog">
     <div class="sum-row">
-      <div><span class="stat-label">This week's average</span>${thisAvg === null ? `<span class="muted small"> no weigh-ins</span>` : `<span class="sum-big">${kg1.format(toW(thisAvg, u))}</span><span class="muted"> ${u}</span><span class="hint"> · ${esc(otherW(thisAvg, u))}</span>`}</div>
-      <div class="right">${thisAvg !== null && prevAvg !== null ? `<span class="sum-left">${signed(round1(toW(thisAvg - prevAvg, u)))} ${u}</span><span class="hint"> vs prior week</span>` : ""}</div>
+      <div><span class="stat-label">Week average</span>${thisAvg === null ? `<span class="muted small"> no weigh-ins</span>` : `<span class="sum-big">${kg1.format(toW(thisAvg, u))}</span><span class="muted"> ${u}</span><span class="hint"> · ${esc(otherW(thisAvg, u))}</span>`}</div>
+      <div class="right">${thisAvg !== null && prevAvg !== null ? `<span class="sum-left">${signed(round1(toW(thisAvg - prevAvg, u)))} ${u}</span><span class="hint"> vs ${esc(shortRange(shiftDay(d.start, -7), elapsed))}</span>` : ""}</div>
     </div>
+    ${current.kg ? `<p class="hint">${current.kg.days} of ${elapsed} days logged${previous.kg ? ` · ${previous.kg.days} of ${elapsed} the week before` : ""}.</p>` : ""}
     <ul class="entries days-list">${rows}</ul>
-    <button type="button" class="btn ghost" data-act="w-log">Log weight</button>
   </div>`;
   return `<div class="weight-head-row">
-    <h3>Overall</h3>
+    <h3>Selected week</h3>
     <div class="unit-seg" role="group" aria-label="Weight display unit">
       <button type="button" data-act="w-unit" data-unit="lb" aria-pressed="${u === "lb"}">lb</button>
       <button type="button" data-act="w-unit" data-unit="kg" aria-pressed="${u === "kg"}">kg</button>
     </div>
-  </div>${weightSummary(d)}<h3>The week</h3>${weekCard}<h3>Body scans</h3>${scansCard(d.scans, d.weighIns, d.scanUnit)}`;
+  </div>${weekCard}<h3>Overall</h3>${weightSummary(d)}<h3>Body scans</h3>${scansCard(d.scans, d.weighIns, d.scanUnit)}`;
 }
 
 // ---------- macros ----------
@@ -240,8 +374,8 @@ function macroAverages(d) {
   const rows = MACROS.map((m) => {
     const target = m.id === "protein" ? t?.protein : t?.macros[m.id];
     return `<div class="macro-row">
-      <div class="sum-row"><span class="stat-label">${m.label}</span><span class="small"><strong class="${m.id}-text">${int(avg[m.id])}g</strong>${target ? `<span class="muted"> / ${int(target)}g</span>` : ""}<span class="hint"> · ${split[m.id]} %</span></span></div>
-      ${target ? bar(avg[m.id], target, m.id) : ""}
+      <div class="sum-row"><span class="stat-label">${m.label}</span><span class="small"><strong class="${m.id}-text">${int(avg[m.id])}g</strong>${target != null ? `<span class="muted"> / ${int(target)}g</span>` : ""}<span class="hint"> · ${split[m.id]} %</span></span></div>
+      ${target != null ? targetBar(avg[m.id], target, m.id) : ""}
     </div>`;
   }).join("");
   return `<div class="card prog">
@@ -255,7 +389,13 @@ function macros(d) {
   if (!avg) return `<h3>Macros</h3><div class="card"><p class="muted small">Nothing logged this week.</p></div>`;
   const split = macroSplit(avg);
   const goal = t ? { carbs: t.macros.carbPct, fat: t.macros.fatPct, protein: t.macros.proteinPct } : null;
-  const table = MACROS.map((m) => `<tr><th scope="row"><span class="key ${m.id}">${m.label}</span></th><td>${split[m.id]} %</td><td>${goal ? `${goal[m.id]} %` : "–"}</td><td>${int(avg[m.id])} g</td></tr>`).join("");
+  const cell = (label, value) => `<td><span class="split-label" aria-hidden="true">${label}</span>${value}</td>`;
+  const table = MACROS.map((m) => `<tr>
+    <th scope="row"><span class="key ${m.id}">${m.label}</span></th>
+    ${cell("Average", `${split[m.id]} %`)}
+    ${cell("Target", goal ? `${goal[m.id]} %` : "–")}
+    ${cell("A day", `${int(avg[m.id])} g`)}
+  </tr>`).join("");
   const top = topFoods(d.entries, d.days, topMacro);
   const macroName = MACROS.find((m) => m.id === topMacro).label.toLowerCase();
   const foods = top.length
@@ -317,8 +457,8 @@ function nutrients(d) {
   const { avg, t } = d;
   if (!avg) return `<h3>Nutrients</h3><div class="card"><p class="muted small">Nothing logged this week.</p></div>`;
   const row = (label, value, unit, target, cls = "") => `<div class="macro-row">
-      <div class="sum-row"><span class="stat-label">${label}</span><span class="small"><strong${cls ? ` class="${cls}-text"` : ""}>${int(value)}${unit}</strong>${target ? `<span class="muted"> / ${int(target)}${unit}</span>` : ""}</span></div>
-      ${target ? bar(value, target, cls) : ""}
+      <div class="sum-row"><span class="stat-label">${label}</span><span class="small"><strong${cls ? ` class="${cls}-text"` : ""}>${int(value)}${unit}</strong>${target != null ? `<span class="muted"> / ${int(target)}${unit}</span>` : ""}</span></div>
+      ${target != null ? targetBar(value, target, cls) : ""}
     </div>`;
   const main = [
     row("Calories", avg.kcal, " kcal", t?.kcal),
@@ -353,18 +493,22 @@ function calories(d) {
 
 // ---------- taps ----------
 
+async function selectWeek(next) {
+  const now = monday(dayKey());
+  if (next > now) next = now;
+  week = next === now ? null : next;
+  await rerender();
+  if (shownWeek() === next) announce(weekAnnouncement);
+}
+
 export async function handleProgressClick(act, el) {
+  if (act === "p-date") { openDatePicker(shownWeek(), dayKey(), (date) => selectWeek(monday(date)), true); return; }
+  if (act === "p-day") { await openDay(el.dataset.date); return; }
+  if (act === "p-diary") { showNutritionDay(el.dataset.date); return; }
   if (act === "p-mode") { if (MODES.some((m) => m.id === el.dataset.mode)) mode = el.dataset.mode; rerender(); return; }
   if (act === "p-top") { if (MACROS.some((m) => m.id === el.dataset.macro)) topMacro = el.dataset.macro; rerender(); return; }
   if (act === "p-prev" || act === "p-next" || act === "p-now") {
-    const now = monday(dayKey());
-    let next = act === "p-now" ? now : shiftDay(shownWeek(), act === "p-prev" ? -7 : 7);
-    if (next > now) next = now;
-    week = next === now ? null : next;
-    await rerender();
-    if (shownWeek() !== next) return; // a later tap moved on; its own announcement follows
-    const wk = weekTotals(await Promise.all(weekDays(next).map((x) => db.getByIndex("entries", "date", x))).then((l) => l.flat()), next);
-    announce(weekMessage(weekLabel(next), weekAverages(wk)));
+    await selectWeek(act === "p-now" ? monday(dayKey()) : shiftDay(shownWeek(), act === "p-prev" ? -7 : 7));
     return;
   }
   if (act === "p-export") {

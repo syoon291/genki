@@ -1,7 +1,7 @@
 // The required shell installs first. Make food search available even when
 // the first Add Food visit is offline, without making the shell depend on it.
 const FOOD_TABLES = ["foods/jp.json", "foods/us.json"];
-const CACHE_VERSION = 16;
+const CACHE_VERSION = 17;
 const CACHE = `genki-v${CACHE_VERSION}`;
 const NET_TIMEOUT_MS = 2500;
 const SHELL = ["./", "index.html", "styles.css", "app.js", "db.js", "backup.js", "sync.js", "sync-view.js", "merge.js", "ui.js", "contrast.js", "nutrition.js", "foods.js", "nutrition-view.js", "weight.js", "weight-view.js", "mfp.js", "workouts.js", "workouts-view.js", "progress.js", "progress-view.js", "trackers.js", "trackers-view.js", "notes.js", "notes-view.js", "barcode.js", "openfoodfacts.js", "scan-view.js", "scans.js", "scans-view.js", "account.js", "account-view.js", "account-config.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png"];

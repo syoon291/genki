@@ -249,6 +249,36 @@ export function itemFromEntry(e) {
   return { name: e.name, source: e.source, ref: e.ref ?? null, amount: e.amount, unit: e.unit, base: { ...e.base } };
 }
 
+// Match one existing serving at a time within its destination meal. Keep
+// possible duplicates available for review, with no link back to the source.
+export function repeatItems(entries, existing, toMeal = null) {
+  const counts = new Map(), portions = new Map();
+  const key = (e, meal) => `${meal}:${logKey(e)}`;
+  const portion = (k, e) => JSON.stringify([k, e.unit, e.amount]);
+  for (const e of existing) {
+    const k = key(e, e.meal), p = portion(k, e);
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+    portions.set(p, (portions.get(p) ?? 0) + 1);
+  }
+  const rows = entries.map(e => ({ item: itemFromEntry(e), meal: toMeal ?? e.meal, already: false }));
+  // Reserve exact servings before matching adjusted amounts of the same food.
+  for (const row of rows) {
+    const k = key(row.item, row.meal), p = portion(k, row.item);
+    if (!portions.get(p)) continue;
+    portions.set(p, portions.get(p) - 1);
+    counts.set(k, counts.get(k) - 1);
+    row.already = true;
+  }
+  for (const row of rows) {
+    if (row.already) continue;
+    const k = key(row.item, row.meal);
+    if (!counts.get(k)) continue;
+    counts.set(k, counts.get(k) - 1);
+    row.already = true;
+  }
+  return rows;
+}
+
 // Total nutrients of a list of items (or entries), extras only when some item has them.
 export function itemsTotal(items) {
   const t = { kcal: 0, protein: 0, fat: 0, carbs: 0 };

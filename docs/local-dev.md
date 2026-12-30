@@ -32,6 +32,8 @@ To try it on a phone, serve on your machine and open the machine's LAN address f
 
 For browser checks, follow the manifest’s `notes` and the [current Today layout](frontend.md#tabs). Test [legacy tracker data](trackers.md#data) with a synthetic backup. Import it, change exercise on the same date, export again and compare the water count and fast records. The retired controls should stay absent.
 
+For date checks, use a synthetic log with gaps across two weeks. Include a recorded zero and a missing value for the same metric on different days. Compare [Progress](progress.md#the-week) with the source logs, then test [midnight rollover](frontend.md#dates-and-unfinished-entries) with an open food sheet and an unfinished workout separately.
+
 Two fast stacks, both in the manifest and both run by CI on every PR:
 
 - **unit**: Node's built-in test runner over `tests/*.test.mjs`. Code that can run without a browser (formats, calculations) goes in its own module so it can be tested here.

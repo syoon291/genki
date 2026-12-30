@@ -5,9 +5,9 @@
 // tab's tiles. Targets maths lives in nutrition.js, search in foods.js.
 import * as db from "./db.js";
 import { ACTIVITY, DEFAULT_DEFICIT, MACRO_LIMITS, DEFAULT_PROTEIN_PER_KG, MAX_DEFICIT, PROTEIN_RANGE, MEALS, profileProblems, targets, projection, dayKey, shiftDay, byMeal, sumEntries, entryNutrients, kgToLb, mealForHour, parseWeeklyCsv, dayTotalsMessage, weekDays, pctOfTargets } from "./nutrition.js";
-import { SOURCES, EXTRAS, extrasOf, fromTableRow, fromMyFood, searchFoods, makeEntry, scaleNutrients, recentLogged, pairedFoods, foodLogKey, servingSizes, itemFromEntry, itemsTotal, mealEntries, recipePerServing, parseMyFoodsFile, planMyFoodsImport } from "./foods.js";
+import { SOURCES, EXTRAS, extrasOf, fromTableRow, fromMyFood, searchFoods, makeEntry, scaleNutrients, recentLogged, pairedFoods, foodLogKey, servingSizes, itemFromEntry, itemsTotal, repeatItems, mealEntries, recipePerServing, parseMyFoodsFile, planMyFoodsImport } from "./foods.js";
 import { exerciseLine } from "./trackers-view.js";
-import { esc, int, dec1, newId, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn, backBtn, singleFlight, offerUndo } from "./ui.js";
+import { esc, periodHeading, openDatePicker, targetBar, int, dec1, newId, announce, openPanel, swapPanel, closePanel, panelEl, closeBtn, backBtn, singleFlight, offerUndo } from "./ui.js";
 import { openScanner, micBtn, startVoice, stopVoice } from "./scan-view.js";
 import { lookupBarcode } from "./openfoodfacts.js";
 
@@ -16,6 +16,10 @@ let day = dayKey();
 let rerender = () => {};
 
 export function setRerender(fn) { rerender = fn; }
+export function showNutritionDay(date) { day = date; }
+export function rollNutritionDay(previous, today) {
+  if (day === previous || day > today) day = today;
+}
 
 async function loadProfile() { return db.getMeta("profile", null); }
 
@@ -40,18 +44,50 @@ const mealPaths = {
   snacks: "M3 5h14v9a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6ZM17 7h2a3 3 0 0 1 0 6h-2M6 9h8",
 };
 
-function dayTitle(key) {
-  const today = dayKey();
-  if (key === today) return "Today";
-  if (key === shiftDay(today, -1)) return "Yesterday";
-  const [y, m, d] = key.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+// Use the same whole numbers for balances and labels. A fraction past the
+// target shouldn't produce "0 over" or an over-target color.
+function balance(value, target, unit) {
+  const left = Math.round(target) - Math.round(value);
+  return left === 0 ? "At target" : `${int(Math.abs(left))}${unit} ${left > 0 ? "left" : "over"}`;
 }
 
-function bar(value, target, cls = "") {
-  const pct = target > 0 ? Math.min(100, (value / target) * 100) : 0;
-  const over = target > 0 && value > target;
-  return `<div class="bar ${cls}${over ? " over" : ""}" aria-hidden="true"><span style="width:${pct.toFixed(1)}%"></span></div>`;
+function calorieRing(eaten, target) {
+  const pct = Math.round(100 * Math.round(eaten) / target);
+  const over = Math.round(eaten) > target;
+  return `<div class="energy-ring${over ? " over-text" : ""}" aria-hidden="true">
+    <svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="34"/>
+      ${pct ? `<circle class="energy-fill" cx="40" cy="40" r="34" transform="rotate(-90 40 40)" pathLength="100" stroke-dasharray="${Math.min(pct, 100)} 100"/>` : ""}
+    </svg>
+    <strong>${pct > 999 ? "999+" : int(pct)}%</strong>
+  </div>`;
+}
+
+function diarySummary(entries, t, total, exercise) {
+  const logged = entries.length > 0;
+  const macro = (key, label, goal) => {
+    const value = total[key];
+    return `<div class="diary-macro ${key}">
+      <span class="stat-label">${label}</span>
+      <div>${logged ? `<strong>${int(value)}g</strong>` : "—"}${t ? ` <span class="hint">/ ${int(goal)}g</span>` : ""}</div>
+      ${t ? targetBar(value, goal, key) : ""}
+      ${t && logged ? `<span class="hint">${balance(value, goal, "g")}</span>` : ""}
+    </div>`;
+  };
+  const extra = extrasText(itemsTotal(entries));
+  return `<div class="card summary">
+    <div class="energy-row">
+      <div>
+        ${logged ? `<span class="stat-label">Calories logged</span>
+        <span class="sum-big">${int(total.kcal)}</span> <span class="muted">kcal</span>`
+          : `<strong class="diary-empty">No food logged</strong>`}
+        ${t ? `<span class="energy-balance">${logged ? `<strong class="${Math.round(total.kcal) > t.kcal ? "over-text" : ""}">${balance(total.kcal, t.kcal, " kcal")}</strong>` : ""}${!logged || Math.round(total.kcal) !== t.kcal ? `<span>Target ${int(t.kcal)} kcal</span>` : ""}</span>` : ""}
+      </div>
+      ${t ? calorieRing(total.kcal, t.kcal) : `<button type="button" class="btn ghost small-btn" data-act="n-profile">Set targets</button>`}
+    </div>
+    ${logged || t ? `<div class="diary-macros">${macro("protein", "Protein", t?.protein)}${macro("carbs", "Carbs", t?.macros.carbs)}${macro("fat", "Fat", t?.macros.fat)}</div>` : ""}
+    ${extra ? `<p class="macros">${extra}</p>` : ""}
+    ${exercise}
+  </div>`;
 }
 
 // ---------- Today tab tiles ----------
@@ -63,62 +99,35 @@ export async function todayTiles(data = null) {
   const t = targetsFor(profile);
   const eaten = sumEntries(entries);
   const tile = (label, eatenN, target, unit, cls, small = false) => {
-    if (!t) return `<div class="card stat${small ? " mini" : ""}"><span class="stat-label">${label}</span><span class="stat-value">${int(eatenN)}${unit}</span><span class="hint">eaten today${small ? "" : `. <a href="#nutrition">Set up your profile</a> for a target`}.</span></div>`;
-    const left = target - eatenN;
+    if (!t) return `<div class="stat${small ? " mini" : ""}"><span class="stat-label">${label}</span><span class="stat-value">${entries.length ? int(eatenN) + unit : "—"}</span></div>`;
+    const left = Math.round(target) - Math.round(eatenN);
     const over = left < 0;
-    return `<div class="card stat${small ? " mini" : ""}"><span class="stat-label">${label}</span><span class="stat-value${over ? " over-text" : ""}">${int(Math.abs(left))}${unit}</span><span class="hint">${over ? `over · target ${int(target)}${unit}` : `left of ${int(target)}${unit}`}</span>${bar(eatenN, target, cls)}</div>`;
+    return `<div class="card stat${small ? " mini" : ""}"><span class="stat-label">${label}</span><span class="stat-value${over ? " over-text" : ""}">${int(Math.abs(left))}${unit}</span><span class="hint">${over ? `over · target ${int(target)}${unit}` : left === 0 ? "left" : `left of ${int(target)}${unit}`}</span>${targetBar(eatenN, target, cls)}</div>`;
   };
-  return `<div class="grid2">
+  return `${!entries.length ? '<div class="hint diary-note">No food logged today</div>' : !t ? '<div class="hint diary-note">Logged today</div>' : ""}<div class="grid2">
     ${tile("Calories", eaten.kcal, t?.kcal, "", "")}
     ${tile("Protein", eaten.protein, t?.protein, "g", "protein")}
   </div>
   <div class="grid2 minis">
     ${tile("Carbs", eaten.carbs, t?.macros.carbs, "g", "carbs", true)}
     ${tile("Fat", eaten.fat, t?.macros.fat, "g", "fat", true)}
-  </div>`;
+  </div>${t ? "" : `<button type="button" class="link-btn" data-act="n-profile">Set daily targets</button>`}`;
 }
 
 // ---------- Nutrition tab ----------
 
 export async function nutritionView() {
-  const [profile, entries] = await Promise.all([loadProfile(), db.getByIndex("entries", "date", day)]);
+  const date = day;
+  const [profile, entries, canRepeat] = await Promise.all([
+    loadProfile(), db.getByIndex("entries", "date", date),
+    db.hasByIndexRange("entries", "date", shiftDay(date, -30), shiftDay(date, -1)),
+  ]);
   const t = targetsFor(profile);
   const total = sumEntries(entries);
   const meals = byMeal(entries);
   const today = dayKey();
-  let repeat = "";
-  if (!entries.length) {
-    const prev = await db.getByIndex("entries", "date", shiftDay(day, -1));
-    if (prev.length) repeat = `<button type="button" class="btn ghost" data-act="n-repeat">Repeat ${day === today ? "yesterday" : "the day before"} (${prev.length} ${prev.length === 1 ? "food" : "foods"})</button>`;
-  }
-
-  const extraLine = extrasText(itemsTotal(entries));
-  const exLine = await exerciseLine(day, total.kcal);
-  const summary = t ? `
-    <div class="card summary">
-      <div class="sum-row">
-        <div><span class="stat-label">Calories</span><span class="sum-big">${int(total.kcal)}</span><span class="muted"> / ${int(t.kcal)}</span></div>
-        <div class="right"><span class="sum-left${total.kcal > t.kcal ? " over-text" : ""}">${int(Math.abs(t.kcal - total.kcal))}</span><span class="hint"> ${total.kcal > t.kcal ? "over" : "left"}</span></div>
-      </div>
-      ${bar(total.kcal, t.kcal)}
-      <div class="sum-row">
-        <div><span class="stat-label">Protein</span><span class="sum-big protein-text">${int(total.protein)}g</span><span class="muted"> / ${int(t.protein)}g</span></div>
-        <div class="right"><span class="sum-left${total.protein >= t.protein ? " good-text" : ""}">${total.protein >= t.protein ? "Hit" : `${int(t.protein - total.protein)}g`}</span><span class="hint">${total.protein >= t.protein ? "" : " to go"}</span></div>
-      </div>
-      ${bar(total.protein, t.protein, "protein")}
-      <div class="macro-rows">
-        ${macroRow("Carbs", total.carbs, t.macros.carbs, "carbs")}
-        ${macroRow("Fat", total.fat, t.macros.fat, "fat")}
-      </div>
-      ${extraLine ? `<p class="macros">${extraLine}</p>` : ""}
-      ${exLine}
-    </div>` : `
-    <div class="card summary">
-      <div class="sum-row"><div><span class="stat-label">Eaten</span><span class="sum-big">${int(total.kcal)}</span><span class="muted"> kcal</span></div><div class="right"><span class="sum-big protein-text">${int(total.protein)}g</span><span class="muted"> protein</span></div></div>
-      <p class="macros">Carbs ${int(total.carbs)}g · Fat ${int(total.fat)}g${extraLine ? ` · ${extraLine}` : ""}</p>
-      ${exLine}
-      <button type="button" class="btn" data-act="n-profile">Set up your profile for daily targets</button>
-    </div>`;
+  const exLine = await exerciseLine(date, entries.length ? total.kcal : null);
+  const summary = diarySummary(entries, t, total, exLine);
 
   const mealHtml = MEALS.map((m) => {
     const g = meals[m.id];
@@ -129,7 +138,7 @@ export async function nutritionView() {
         <span class="entry-num"><span class="entry-kcal">${int(n.kcal)}<span class="unit"> kcal</span></span><span class="hint">${dec1(n.protein)}g P</span></span>
       </button></li>`;
     }).join("");
-    return `<section class="meal">
+    return `<section class="meal" data-diary-day="${esc(date)}">
       <div class="meal-head">
         <svg class="meal-time" viewBox="0 0 24 24" aria-hidden="true"><path d="${mealPaths[m.id]}"/></svg>
         <div class="meal-title">
@@ -144,33 +153,20 @@ export async function nutritionView() {
   }).join("");
 
   return `
-    <div class="title-row">
-      <h2>Nutrition</h2>
-      <div class="day-nav">
-        <button type="button" class="icon-btn" data-act="n-prev" aria-label="Previous day"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-        <button type="button" class="day-label" data-act="n-today" ${day === today ? "disabled" : ""} aria-label="${esc(dayTitle(day))}${day === today ? "" : ", go to today"}">${esc(dayTitle(day))}</button>
-        <button type="button" class="icon-btn" data-act="n-next" aria-label="Next day" ${day >= today ? "disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
-      </div>
-    </div>
+    ${periodHeading("Nutrition", "n", date, today)}
     ${summary}
-    ${repeat ? `<div class="repeat">${repeat}</div>` : ""}
+    ${canRepeat ? `<div class="repeat" data-diary-day="${esc(date)}">
+      <button type="button" data-act="n-repeat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.6 7.4M3 4v7h7M12 7v5l3 2"/></svg>Repeat food</button>
+      <button type="button" data-act="n-mymeals"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-5-7 5Z"/></svg>My meals</button>
+    </div>` : ""}
     ${mealHtml}
-    <div class="foot-actions">
-      <button type="button" class="btn ghost" data-act="n-profile">Profile &amp; targets</button>
+    <div class="foot-actions" data-diary-day="${esc(date)}">
+      ${t ? '<button type="button" class="btn ghost" data-act="n-profile">Profile &amp; targets</button>' : ""}
       <button type="button" class="btn ghost" data-act="n-myfoods">My foods</button>
-      <button type="button" class="btn ghost" data-act="n-mymeals">My meals</button>
+      ${canRepeat ? "" : '<button type="button" class="btn ghost" data-act="n-mymeals">My meals</button>'}
       <button type="button" class="btn ghost" data-act="n-weeks">Weekly history</button>
     </div>
     <p class="hint credits">Food data: Standard Tables of Food Composition in Japan 2020 (MEXT) and USDA FoodData Central. Targets are general guidelines, not medical advice.</p>`;
-}
-
-// A smaller row for carbs and fat under the calorie and protein bars.
-function macroRow(label, eaten, target, cls) {
-  const over = eaten > target;
-  return `<div class="macro-row">
-    <div class="sum-row"><span class="stat-label">${label}</span><span class="small"><strong class="${cls}-text">${int(eaten)}g</strong><span class="muted"> / ${int(target)}g</span><span class="hint${over ? " over-text" : ""}"> · ${int(Math.abs(target - eaten))}g ${over ? "over" : "left"}</span></span></div>
-    ${bar(eaten, target, cls)}
-  </div>`;
 }
 
 // "Fiber 12 g · Sodium 900 mg" from the foods that carry them, or "".
@@ -187,7 +183,11 @@ function amountText(e) {
 }
 
 export async function handleViewClick(act, el) {
-  if (act === "n-prev") { day = shiftDay(day, -1); rerender(); }
+  const rendered = el.closest("[data-diary-day]")?.dataset.diaryDay;
+  if (rendered != null && rendered !== day) return;
+  if (act === "n-goto-today") { showNutritionDay(dayKey()); }
+  else if (act === "n-date") openDatePicker(day, dayKey(), (date) => { showNutritionDay(date); return rerender(); });
+  else if (act === "n-prev") { day = shiftDay(day, -1); rerender(); }
   else if (act === "n-next") { if (day < dayKey()) { day = shiftDay(day, 1); rerender(); } }
   else if (act === "n-today") { day = dayKey(); rerender(); }
   else if (act === "n-profile") await openProfile();
@@ -197,18 +197,132 @@ export async function handleViewClick(act, el) {
   else if (act === "n-weeks") await openWeeks();
   else if (act === "n-add") await openAdd(el.dataset.meal);
   else if (act === "n-entry") await openEntry(el.dataset.id);
-  else if (act === "n-repeat") await singleFlight(busyView, "repeat", repeatPrevious);
+  else if (act === "n-repeat") await singleFlight(busyView, "repeat", () => openRepeat(el));
 }
 
 const busyView = new Set();
 
-async function repeatPrevious() {
-  const prev = await db.getByIndex("entries", "date", shiftDay(day, -1));
-  const now = new Date();
-  const copies = prev.map((e, i) => ({ ...e, id: newId(), date: day, createdAt: new Date(now.getTime() + i).toISOString() }));
-  await db.putMany("entries", copies);
-  rerender();
-  await announceDay(`Added ${copies.length} ${copies.length === 1 ? "food" : "foods"}.`);
+// Default to the most recent day with food. Preserve each item's amount
+// while the source filter changes. Nothing reaches the diary until submit.
+async function openRepeat(opener) {
+  const dest = day;
+  const [recent, existing] = await Promise.all([
+    db.getByIndexRange("entries", "date", shiftDay(dest, -30), shiftDay(dest, -1)),
+    db.getByIndex("entries", "date", dest),
+  ]);
+  if (day !== dest || !opener.isConnected) return;
+  if (!recent.length) { rerender(); announce("No meals left to repeat in the last 30 days."); return; }
+
+  const dates = [...new Set(recent.map(e => e.date))].sort().reverse();
+  const dayLabel = d => d === dayKey() ? "Today" : d === shiftDay(dayKey(), -1) ? "Yesterday" : fmtDate(d);
+  const options = dates.map(d => `<option value="${esc(d)}">${esc(dayLabel(d))}</option>`).join("");
+  const amounts = new Map(), picks = new Map();
+  let shown = [];
+  openPanel(`
+    <div class="sheet-head"><h2 id="panel-title" class="grow">Repeat food</h2>${closeBtn}</div>
+    <form class="form" id="repeat-form" novalidate>
+      <label class="field"><span>From the last 30 days</span><select name="sourceDate">${options}</select></label>
+      <div class="grid2">
+        <label class="field"><span>Copy from</span><select name="fromMeal"></select></label>
+        <label class="field"><span>Add to</span><select name="toMeal"></select></label>
+      </div>
+      <div id="repeat-items"></div>
+      <div class="repeat-submit">
+        <div id="repeat-preview" class="hint" role="status"></div>
+        <button type="submit" class="btn">Add food</button>
+      </div>
+    </form>`, {
+    input(e) {
+      const field = e.target;
+      if (field.name === "sourceDate") changeSource();
+      else if (field.name === "fromMeal") changeMeal();
+      else if (field.name === "toMeal") showItems();
+      else {
+        const row = shown[Number(field.dataset.row)];
+        if (!row) return;
+        if (field.type === "checkbox") {
+          picks.set(row.key, field.checked);
+          row.amount.disabled = !field.checked;
+        } else amounts.set(row.id, field.value);
+        preview();
+      }
+    },
+    async submit() {
+      const items = preview();
+      if (!items.length) return;
+      const now = Date.now();
+      const copies = items.map(({ item, meal }, i) =>
+        mealEntries({ items: [item] }, { date: dest, meal, now: new Date(now + i), ids: newId })[0]);
+      const added = await db.addDiaryEntries(dest, existing, copies);
+      if (form.isConnected) closePanel();
+      rerender();
+      offerUndo(`Added ${foodCount(added.length)} · ${dayLabel(dest)}`, async () => {
+        const removed = await db.undoDiaryEntries(added);
+        rerender();
+        await announceDay(removed === added.length ? "Undid repeat." : `Removed ${foodCount(removed)}. Changed entries were left alone.`, dest);
+      });
+    },
+  });
+
+  const form = panelEl().querySelector("#repeat-form");
+  const { sourceDate, fromMeal, toMeal } = form.elements;
+  const foodCount = n => `${n} ${n === 1 ? "food" : "foods"}`;
+  const selectMeals = meals => meals.map(m => `<option value="${m.id}">${m.label}</option>`).join("");
+  let groups;
+  function changeSource() {
+    groups = byMeal(recent.filter(e => e.date === sourceDate.value));
+    const meals = MEALS.filter(m => groups[m.id].entries.length);
+    fromMeal.innerHTML = selectMeals(meals) + (meals.length > 1 ? '<option value="all">Whole day</option>' : "");
+    // Prefer the current meal, then the first one with something new.
+    const current = mealForHour(new Date().getHours());
+    const fresh = meals.filter(m => repeatItems(groups[m.id].entries, existing).some(r => !r.already));
+    fromMeal.value = (fresh.find(m => m.id === current) ?? fresh[0] ?? meals[0]).id;
+    changeMeal();
+  }
+  function changeMeal() {
+    const whole = fromMeal.value === "all";
+    toMeal.disabled = whole;
+    toMeal.innerHTML = whole ? '<option value="all">Same meals</option>' : selectMeals(MEALS);
+    toMeal.value = fromMeal.value;
+    showItems();
+  }
+  function showItems() {
+    const whole = fromMeal.value === "all";
+    const entries = MEALS.filter(m => whole || m.id === fromMeal.value)
+      .flatMap(m => groups[m.id].entries.map(e => ({ ...e, meal: m.id })));
+    const choices = repeatItems(entries, existing, whole ? null : toMeal.value);
+    const list = form.querySelector("#repeat-items");
+    list.innerHTML = choices.map(({ item, meal, already }, i) => {
+      const id = entries[i].id;
+      const checked = picks.get(`${meal}:${id}`) ?? !already;
+      return `${whole && choices[i - 1]?.meal !== meal ? `<h3>${mealLabel(meal)}</h3>` : ""}
+        <div class="repeat-item">
+          <label class="check"><input type="checkbox" data-row="${i}" ${checked ? "checked" : ""}>
+            <span>${esc(item.name)}<span class="hint">${esc(item.unit)}${already ? " · Already logged" : ""}</span></span>
+          </label>
+          <label class="field"><input type="number" step="any" inputmode="decimal" data-row="${i}" aria-label="Amount of ${esc(item.name)} in ${esc(item.unit)}" value="${esc(amounts.get(id) ?? item.amount)}" ${checked ? "" : "disabled"}></label>
+        </div>`;
+    }).join("");
+    shown = [...list.querySelectorAll(".repeat-item")].map((node, i) => {
+      const id = entries[i].id;
+      return { ...choices[i], id, key: `${choices[i].meal}:${id}`, check: node.querySelector('[type="checkbox"]'), amount: node.querySelector('[type="number"]') };
+    });
+    preview();
+  }
+  function preview() {
+    const items = shown.filter(row => row.check.checked).map(row => ({
+      meal: row.meal, item: { ...row.item, amount: Math.round(row.amount.valueAsNumber * 1e6) / 1e6 },
+    }));
+    const invalid = items.some(({ item }) => !(item.amount > 0 && item.amount < 100000));
+    const totals = itemsTotal(items.map(row => row.item));
+    const button = form.querySelector('[type="submit"]');
+    button.disabled = !items.length || invalid;
+    button.textContent = `Add ${items.length ? foodCount(items.length) : "food"} · ${dayLabel(dest)}`;
+    form.querySelector("#repeat-preview").textContent = !items.length ? "Select at least one food." :
+      invalid ? "Use amounts above 0 and below 100,000." : `${int(totals.kcal)} kcal · ${dec1(totals.protein)}g protein`;
+    return invalid ? [] : items;
+  }
+  changeSource();
 }
 
 // ---------- profile sheet ----------
@@ -504,7 +618,7 @@ function foodFlow(ctx, swap) {
       <button type="button" class="btn ghost small-btn" data-act="quick">Quick add</button>
     </div>` : ""}
     <div class="search-row">
-      <input type="search" id="food-q" class="search" placeholder="Search foods (e.g. natto)" aria-label="Search foods" autocomplete="off" value="${esc(ctx.query)}" autofocus>
+      <input type="search" id="food-q" class="search" placeholder="Search foods" aria-label="Search foods" autocomplete="off" value="${esc(ctx.query)}" autofocus>
       ${micBtn()}
       ${scanBtn}
     </div>

@@ -2,10 +2,13 @@
 // and batched readonly transactions via readBatch / getByIndexRange.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { openDB, getDevice, setDevice, readBatch, getByIndexRange, put, changeRecord, putBatch, applyChanges, DB_NAME, DEVICE_DB, KEY_PATHS } from "../db.js";
+import { openDB, getDevice, setDevice, readBatch, getByIndexRange, addDiaryEntries, undoDiaryEntries, put, changeRecord, putBatch, applyChanges, DB_NAME, DEVICE_DB, KEY_PATHS } from "../db.js";
 import { diffStores, mergeStores, tombstoneId } from "../merge.js";
-import { generatePlan, localDayKey, logRecord, newDraft } from "../workouts.js";
-import { handleLiftClick, handleLiftInput, showLog, workoutsView } from "../workouts-view.js";
+import { generatePlan, localDayKey, shiftDayKey, logRecord, newDraft } from "../workouts.js";
+import { handleViewClick, nutritionView, showNutritionDay } from "../nutrition-view.js";
+import { handleLiftClick, handleLiftInput, handleLiftSubmit, showLog, workoutsView, workoutHeading, rollWorkoutDay } from "../workouts-view.js";
+import { targets } from "../nutrition.js";
+import { progressView, handleProgressClick } from "../progress-view.js";
 import { weightImportRows } from "../weight-view.js";
 
 function installMockIDB({ failStore } = {}) {
@@ -67,6 +70,10 @@ function installMockIDB({ failStore } = {}) {
             return {
               get(k) { return makeReq(() => rows.find(r => r[kp] === k)); },
               getAll() { return makeReq(() => [...rows]); },
+              add(rec) {
+                if (rows.some(r => r[kp] === rec[kp])) throw new Error("Duplicate key");
+                this.put(structuredClone(rec));
+              },
               put(rec) {
                 if (failStore === storeName) throw new Error("Synthetic quota failure");
                 const i = rows.findIndex(r => r[kp] === rec[kp]);
@@ -78,6 +85,9 @@ function installMockIDB({ failStore } = {}) {
               },
               index(idx) {
                 return {
+                  getKey(range) {
+                    return makeReq(() => rows.find(r => r[idx] >= range.lower && r[idx] <= range.upper)?.[kp]);
+                  },
                   getAll(query) {
                     return makeReq(() => {
                       if (query && query._bound) {
@@ -310,6 +320,66 @@ test("a scan move cannot replace a destination edited during confirmation", asyn
   } finally { mock.restore(); }
 });
 
+test("the idle log follows a new day before the workout state has loaded", () => {
+  const today = localDayKey();
+  const previous = shiftDayKey(today, -1);
+  showLog(previous);
+  assert.equal(rollWorkoutDay(previous, today), true);
+  assert.match(workoutHeading(), /data-act="lift-today" disabled/);
+  showLog(shiftDayKey(previous, -1));
+  rollWorkoutDay(previous, today);
+  assert.doesNotMatch(workoutHeading(), /data-act="lift-today" disabled/);
+  showLog(today);
+});
+
+test("a late set keeps the bodyweight flag, load, unfinished reps and original day", async () => {
+  const mock = installMockIDB();
+  const today = localDayKey();
+  const yesterday = shiftDayKey(today, -1);
+  try {
+    const set = { exId: "pullup", bw: true, w: 12, reps: 5 };
+    mock.stores.workouts.push(logRecord(yesterday, [set]));
+    showLog(yesterday);
+    const html = await workoutsView();
+    assert.match(html, /aria-expanded="false"/);
+    assert.doesNotMatch(html, /aria-expanded="null"/);
+    assert.match(html, /name="bw" checked/);
+    assert.match(html, /name="w"[^>]*value="12"/);
+    const form = { dataset: { liftForm: "pullup" }, elements: { w: { value: "12" }, reps: { value: "3x" }, bw: { checked: false } } };
+    await handleLiftInput({ type: "input", target: { closest: () => form } });
+    assert.equal(rollWorkoutDay(yesterday, today), false);
+    const after = await workoutsView();
+    assert.doesNotMatch(after, /data-act="lift-today" disabled|name="bw" checked/);
+    assert.match(after, /name="reps"[^>]*value="3x"/);
+    assert.deepEqual(mock.stores.workouts[0].sets, [set]);
+  } finally { showLog(today); mock.restore(); }
+});
+
+test("old workout and diary controls cannot act on a newly selected day", async () => {
+  const mock = installMockIDB();
+  const today = localDayKey(), yesterday = shiftDayKey(today, -1);
+  try {
+    showLog(yesterday);
+    assert.ok((await workoutsView()).includes(`data-log-day="${yesterday}"`));
+    mock.stores.entries = [];
+    showNutritionDay(yesterday);
+    assert.ok((await nutritionView()).includes(`data-diary-day="${yesterday}"`));
+    showLog(today);
+    showNutritionDay(today);
+    const old = { dataset: { logDay: yesterday, diaryDay: yesterday } };
+    const form = { dataset: { liftForm: "bench", ex: "bench" }, elements: { w: { value: "30" }, reps: { value: "6" } },
+      closest: selector => selector === "[data-lift-form]" ? form : old };
+    const reads = mock.transactions.length;
+    await handleLiftInput({ type: "input", target: form });
+    await handleLiftSubmit(form);
+    await handleLiftClick("lift-same", form);
+    await handleViewClick("n-add", form);
+    assert.equal(mock.transactions.length, reads);
+    assert.deepEqual(mock.stores.workouts, []);
+    assert.equal(rollWorkoutDay(yesterday, today), true);
+  } finally { showLog(today); showNutritionDay(today); mock.restore(); }
+});
+
 test("removing an exercise only deletes the sets seen at confirmation", async () => {
   const mock = installMockIDB();
   const saved = globalThis.confirm;
@@ -319,6 +389,8 @@ test("removing an exercise only deletes the sets seen at confirmation", async ()
     mock.stores.meta.push({ key: "liftlogImport", value: "2026-01-01" });
     mock.stores.workouts.push(day);
     await workoutsView();
+    const form = { dataset: { liftForm: "bench" }, elements: { w: { value: "32" }, reps: { value: "2x" } } };
+    await handleLiftInput({ type: "input", target: { closest: () => form } });
     globalThis.confirm = () => {
       mock.stores.workouts[0] = { ...day, sets: [set, { ...set, reps: 6 }] };
       return true;
@@ -326,7 +398,10 @@ test("removing an exercise only deletes the sets seen at confirmation", async ()
     await assert.rejects(handleLiftClick("lift-remove-ex", { dataset: { ex: "bench" }, closest: () => null }), /changed/);
     assert.equal(mock.stores.workouts[0].sets.length, 2);
     assert.deepEqual(mock.stores.deleted, []);
+    assert.match(await workoutsView(), /name="reps"[^>]*value="2x"/);
   } finally {
+    showLog(shiftDayKey(localDayKey(), -1));
+    showLog(localDayKey());
     if (saved === undefined) delete globalThis.confirm; else globalThis.confirm = saved;
     mock.restore();
   }
@@ -447,4 +522,100 @@ test("a plan switch clears the displayed draft only after confirmation", async t
     assert.equal(mock.stores.meta.find(r => r.key === "liftDraft").value, null);
     assert.equal(mock.stores.meta.find(r => r.key === "liftPlan").value.days, 3);
   } finally { mock.restore(); showLog(); }
+});
+
+test("repeat food commits only the reviewed day, then undo keeps newer edits", async () => {
+  const mock = installMockIDB();
+  try {
+    const date = "2026-03-05";
+    const before = mock.stores.entries.filter(r => r.date === date);
+    const copies = [{ id: "copy1", date }, { id: "copy2", date }];
+    await assert.rejects(addDiaryEntries(date, [], copies), /changed/);
+    await assert.rejects(addDiaryEntries(date, before, [{ id: "wrong", date: "2026-03-06" }]), /date/);
+    await assert.rejects(addDiaryEntries(date, before, [copies[0], { id: "e1", date }]));
+    assert.equal(mock.stores.entries.length, 3, "no partial additions or overwrites");
+    const added = await addDiaryEntries(date, before, copies);
+    assert.equal(added.length, 2);
+    assert.ok(added[0].editedAt);
+    assert.equal(added[0].editedAt, added[1].editedAt);
+    await assert.rejects(addDiaryEntries(date, before, [{ id: "copy3", date }]), /changed/);
+    await put("entries", { ...added[1], amount: 2 });
+    assert.equal(await undoDiaryEntries(added), 1);
+    assert.equal(mock.stores.entries.find(r => r.id === "copy2").amount, 2);
+    assert.equal(mock.stores.entries.length, 4);
+    assert.deepEqual(mock.stores.deleted.map(t => t.key), ["copy1"]);
+    assert.ok(mock.stores.deleted[0].at > added[0].editedAt);
+    assert.equal(await undoDiaryEntries(added), 0);
+  } finally { mock.restore(); }
+});
+
+test("repeat undo rolls back removals if the sync tombstone cannot be stored", async () => {
+  const mock = installMockIDB({ failStore: "deleted" });
+  try {
+    const date = "2026-03-06";
+    const added = await addDiaryEntries(date, [], [{ id: "copy", date }]);
+    await assert.rejects(undoDiaryEntries(added), /quota/);
+    assert.deepEqual(mock.stores.entries.at(-1), added[0]);
+    assert.equal(mock.stores.deleted.length, 0);
+  } finally { mock.restore(); }
+});
+
+test("Progress uses one record snapshot and preserves zero activity on a food-free week", async () => {
+  const mock = installMockIDB();
+  try {
+    const date = localDayKey();
+    mock.stores.entries = [];
+    mock.stores.weighIns = [{ date, kg: 50 }];
+    mock.stores.days = [{ date, steps: 0, exerciseKcal: null }];
+    const html = await progressView();
+    assert.match(html, /week-compare/);
+    assert.match(html, /110\.2/);
+    assert.ok(html.includes(`data-act="p-day" data-date="${date}"`));
+    assert.match(html, /0 steps/);
+    assert.match(html, /Steps[\s\S]+?<strong>0<\/strong>/);
+    assert.doesNotMatch(html, /No meals logged this week|Nothing logged this week|No weigh-ins yet/);
+    assert.match(html, /data-act="p-export"[^>]+disabled/);
+    const batch = mock.transactions.filter((t) => t.stores.includes("entries"));
+    assert.equal(batch.length, 1);
+    assert.ok(batch[0].stores.includes("weighIns") && batch[0].stores.includes("days") && batch[0].stores.includes("workouts"));
+    mock.stores.meta.push({ key: "weightViewUnit", value: "kg" });
+    assert.match(await progressView(), /50\.0/);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("Progress uses displayed targets for bars, averages and individual days", async () => {
+  const mock = installMockIDB();
+  try {
+    const profile = { sex: "female", birthYear: new Date().getFullYear() - 32, heightCm: 160,
+      weightKg: 60, activity: "light", deficit: 250, proteinPerKg: 1.8, macroMode: "g", carbG: 200, fatG: 0 };
+    mock.stores.meta[0].value = profile;
+    mock.stores.weighIns = [];
+    const goal = targets(profile);
+    const entry = { id: "one", date: localDayKey(), meal: "lunch", name: "Sample", source: "quick", amount: 1, unit: "serving",
+      base: { kcal: goal.kcal + 0.4, protein: goal.protein + 0.4, carbs: 20, fat: 2 } };
+    mock.stores.entries = [entry];
+    const mode = (name) => handleProgressClick("p-mode", { dataset: { mode: name } });
+    let html = await progressView();
+    assert.match(html, /At target/);
+    assert.doesNotMatch(html, /class="kcal-bar over"|bar protein over/);
+    assert.match(html, /bar fat over/);
+    assert.match(html, / \/ 0g/);
+    await mode("calories");
+    html = await progressView();
+    assert.equal(html.match(/At target/g)?.length, 2);
+    assert.doesNotMatch(html, />0 (over|under)|class="kcal-bar over"/);
+    entry.base.kcal += 0.2;
+    html = await progressView();
+    assert.match(html, /class="kcal-bar over"/);
+    assert.match(html, /1 over/);
+    entry.base.kcal = goal.kcal - 0.6;
+    assert.match(await progressView(), /1 under/);
+    entry.amount = 500;
+    assert.ok((await progressView()).match(/class="grid"/g).length <= 5);
+  } finally {
+    await handleProgressClick("p-mode", { dataset: { mode: "overview" } });
+    mock.restore();
+  }
 });

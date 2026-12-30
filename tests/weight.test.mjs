@@ -31,6 +31,14 @@ test("trend gives each weigh-in its trailing average", () => {
   assert.deepEqual(t, [{ date: "2026-01-01", kg: 79, avg: 79 }, { date: "2026-01-02", kg: 81, avg: 80 }]);
 });
 
+test("trend coverage counts unique calendar days and excludes the eighth day", () => {
+  const rows = [w("2024-02-29", 75), w("2024-03-01", 74), w("2024-03-07", 70), w("2024-03-07", 72)];
+  const covered = trend(rows, { coverage: true });
+  assert.deepEqual(covered.at(-1), { date: "2024-03-07", kg: 72, avg: 73, days: 2 });
+  for (const p of covered) assert.equal(p.avg, averageEnding(sortWeighIns(rows), p.date));
+  assert.equal(trend([...rows, w("2024-04-01", 71)], { coverage: true }).at(-1).days, 1);
+});
+
 test("summary: latest, average, weekly change and progress from the first week", () => {
   const s = summary(twoWeeks, 75);
   assert.deepEqual(s.latest, { date: "2026-03-14", kg: 78.7 });

@@ -2,7 +2,8 @@
 // the logged days, each day's macro split, the foods highest in a macro, and
 // the week as CSV. Pure functions (no DOM, no IndexedDB) so they run under
 // `node --test` as well as in the browser.
-import { weekDays, KCAL_PER_G } from "./nutrition.js";
+import { sessionDay } from "./workouts.js";
+import { weekDays, shiftDay, KCAL_PER_G } from "./nutrition.js";
 import { itemsTotal, logKey, EXTRAS } from "./foods.js";
 
 export const MACROS = [
@@ -22,6 +23,55 @@ export function weekTotals(entries, key) {
     const list = byDay.get(date);
     return { date, logged: list.length > 0, n: list.length ? itemsTotal(list) : null };
   });
+}
+
+export function hasRecord(row) {
+  return row.logged || row.kg != null || row.steps != null || row.exerciseKcal != null || row.sets != null || row.scans > 0;
+}
+
+function snapshotStats(rows) {
+  const stat = (read, total = false) => {
+    const items = rows.map(read).filter(Number.isFinite);
+    if (!items.length) return null;
+    const sum = items.reduce((a, x) => a + x, 0);
+    return { value: total ? sum : sum / items.length, days: items.length };
+  };
+  return {
+    kg: stat((d) => d.kg), kcal: stat((d) => d.n?.kcal), protein: stat((d) => d.n?.protein),
+    steps: stat((d) => d.steps), exerciseKcal: stat((d) => d.exerciseKcal), sets: stat((d) => d.sets, true),
+  };
+}
+
+// Compare the same weekdays. Each average uses its own logged dates, including
+// explicit zeroes. A scan's clothed weight is never a scale reading.
+export function weekSnapshot(key, today, { entries = [], weighIns = [], days = [], workouts = [], bodyScans = [] }) {
+  const build = (date) => weekTotals(entries, date).map((d) => ({
+    ...d, kg: null, steps: null, exerciseKcal: null, sets: null, scans: 0,
+  }));
+  const rows = build(key), prior = build(shiftDay(key, -7));
+  const byDay = new Map([...prior, ...rows].map((d) => [d.date, d]));
+  for (const w of weighIns) {
+    const d = byDay.get(w.date);
+    if (d && Number.isFinite(w.kg)) d.kg = w.kg;
+  }
+  for (const rec of days) {
+    const d = byDay.get(rec.date);
+    if (!d) continue;
+    if (Number.isFinite(rec.steps)) d.steps = rec.steps;
+    if (Number.isFinite(rec.exerciseKcal)) d.exerciseKcal = rec.exerciseKcal;
+  }
+  for (const s of workouts) {
+    const d = byDay.get(sessionDay(s));
+    if (d && s.sets.length) d.sets = (d.sets ?? 0) + s.sets.length;
+  }
+  for (const s of bodyScans) {
+    const d = byDay.get(s.date);
+    if (d) d.scans++;
+  }
+  const elapsed = rows.filter((d) => d.date <= today).length;
+  const current = snapshotStats(rows.slice(0, elapsed));
+  const previous = snapshotStats(prior.slice(0, elapsed));
+  return { rows, elapsed, current, previous };
 }
 
 // Daily averages over the logged days: { days (logged count), kcal, protein,
@@ -94,7 +144,10 @@ export function weekCsv(week) {
 export const weekCsvName = (week) => `genki-week-${week[0].date}.csv`;
 
 // What a screen reader hears after moving to another week.
-export function weekMessage(label, avg) {
-  if (!avg) return `${label}. Nothing logged.`;
+export function weekMessage(label, avg, rows = []) {
+  if (!avg) {
+    const n = rows.filter(hasRecord).length;
+    return n ? `${label}. Records on ${n} ${n === 1 ? "day" : "days"}.` : `${label}. Nothing logged.`;
+  }
   return `${label}. ${Math.round(avg.kcal)} kcal a day on average over ${avg.days} logged ${avg.days === 1 ? "day" : "days"}.`;
 }

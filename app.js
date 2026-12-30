@@ -8,15 +8,15 @@ import { buildBackup, backupFileName, parseBackup } from "./backup.js";
 import { recordCount, mergeStores, diffStores } from "./merge.js";
 import { esc, initPanel, focusKey, restoreFocus } from "./ui.js";
 import { syncSection, handleSyncAct, handleSyncSubmit, setSyncHooks, clearSyncNote, autoSync, syncErrorNotice, hideSyncNotice } from "./sync-view.js";
-import { nutritionView, todayTiles, handleViewClick, setRerender } from "./nutrition-view.js";
-import { weightCard, handleWeightClick, setWeightRerender, weightImportRows } from "./weight-view.js";
+import { nutritionView, todayTiles, handleViewClick, setRerender, rollNutritionDay } from "./nutrition-view.js";
+import { weightCard, initWeightChart, handleWeightClick, setWeightRerender, weightImportRows } from "./weight-view.js";
 import { detectMfpFile, parseMfpNutrition, parseMfpWeights, parseMfpExercise, planMfpImport, mfpConfirmText, planIsEmpty } from "./mfp.js";
 import { dayKey } from "./nutrition.js";
 import { progressView, handleProgressClick, setProgressRerender } from "./progress-view.js";
 import { handleScanClick, setScanRerender } from "./scans-view.js";
 import { dayTrackersCard, handleTrackerClick, setTrackerRerender } from "./trackers-view.js";
-import { workoutsView, todayWorkoutCard, handleLiftClick, handleLiftInput, handleLiftSubmit, setLiftRerender, initRestTimer, showPlans, showLog } from "./workouts-view.js";
-import { notesView, dailyTipCard, handleNotesClick, handleNotesInput, setNotesRerender, afterNotesRender } from "./notes-view.js";
+import { workoutsView, todayWorkoutCard, handleLiftClick, handleLiftInput, handleLiftSubmit, setLiftRerender, initRestTimer, showPlans, showLog, rollWorkoutDay, workoutHeading } from "./workouts-view.js";
+import { notesView, dailyTipCard, rememberTip, handleNotesClick, handleNotesInput, setNotesRerender, afterNotesRender } from "./notes-view.js";
 import { initContrast, setContrast, contrastSection } from "./contrast.js";
 import { accountsOn, accountSection, handleAccountAct, handleAccountSubmit, setAccountHooks, clearAccountNote, accountAutoSync, accountErrorNotice, hideAccountNotice, acceptSignInLink, isSignInHash } from "./account-view.js";
 
@@ -28,6 +28,7 @@ const sheet = $("#data-sheet");
 const fileInput = $("#import-file");
 
 let storeError = null;
+let localDay = dayKey();
 
 // ---------- tabs ----------
 
@@ -71,7 +72,7 @@ const RENDER = {
     const head = `
     <h2>${greeting()}</h2>
     <p class="sub">${esc(new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))}</p>`;
-    if (storeError) return `${head}\n    <a class="btn ghost log-link" href="#nutrition">Log food</a>`;
+    if (storeError) return `${head}\n    <a class="btn ghost log-link" data-act="n-goto-today" href="#nutrition">Log food</a>`;
     const [accountNotice, syncNotice, data] = await Promise.all([accountErrorNotice(), syncErrorNotice(), loadTodayData()]);
     const [weight, trackers, workout, tiles] = await Promise.all([
       weightCard(data),
@@ -90,7 +91,7 @@ const RENDER = {
     <h3>Macros</h3>
     <section class="card macros-box" aria-label="Today's macros">
       ${tiles}
-      <a class="btn ghost log-link" href="#nutrition">Log food</a>
+      <a class="btn ghost log-link" data-act="n-goto-today" href="#nutrition">Log food</a>
     </section>`;
   },
   nutrition: () => (storeError ? `<h2>Nutrition</h2>` : nutritionView()),
@@ -128,6 +129,7 @@ async function render() {
   }
   if (seq !== renderSeq) return;
   const commit = () => {
+    if (seq !== renderSeq) return; // a view transition may defer this callback
     // Keep focus on the same control across the re-render (a day arrow, a toggle).
     const active = view.contains(document.activeElement) ? focusKey(document.activeElement) : null;
     view.innerHTML = banner + html;
@@ -158,7 +160,22 @@ setTrackerRerender(() => render());
 setNotesRerender(() => render());
 initPanel();
 initRestTimer();
+initWeightChart(view);
+// A fast Add can replace the button beneath a second tap with a new row's
+// Drop or Edit control. Ignore that tap at the same point. Keyboard clicks
+// have no click count and remain available immediately.
+let lastSetTap = null;
+function repeatedSetTap(e) {
+  return e.detail > 0 && lastSetTap && e.timeStamp - lastSetTap.time < 350 &&
+    Math.hypot(e.clientX - lastSetTap.x, e.clientY - lastSetTap.y) < 14;
+}
+view.addEventListener("mousedown", (e) => {
+  if (repeatedSetTap(e)) e.preventDefault(); // keep focus on the next reps field
+});
 view.addEventListener("click", (e) => {
+  if (repeatedSetTap(e)) { e.preventDefault(); return; }
+  lastSetTap = e.detail > 0 && e.target.closest(".lift-add")
+    ? { x: e.clientX, y: e.clientY, time: e.timeStamp } : null;
   const el = e.target.closest("[data-act]");
   if (!el || !view.contains(el)) return;
   const act = el.dataset.act;
@@ -176,6 +193,9 @@ view.addEventListener("click", (e) => {
   const handler = act.startsWith("lift-") ? handleLiftClick : act.startsWith("w-") ? handleWeightClick : act.startsWith("p-") ? handleProgressClick : act.startsWith("bs-") ? handleScanClick : act.startsWith("t-") ? handleTrackerClick : act.startsWith("note-") ? handleNotesClick : handleViewClick;
   handler(act, el).catch((err) => alert(`That did not work: ${err.message}`));
 });
+view.addEventListener("toggle", (e) => {
+  if (e.target.matches(".tip-reading")) rememberTip(e.target.open);
+}, true);
 // Typing in the workout set rows, picking from its selects, or searching Field Guide notes.
 for (const type of ["input", "change"]) view.addEventListener(type, (e) => {
   if (handleNotesInput(e)) return;
@@ -196,7 +216,64 @@ document.querySelector(".tabs").addEventListener("click", (e) => {
   else render();
   window.scrollTo(0, 0);
 });
-window.addEventListener("hashchange", () => { render(); view.focus({ preventScroll: true }); });
+window.addEventListener("hashchange", () => {
+  window.scrollTo(0, 0);
+  render();
+  view.focus({ preventScroll: true });
+});
+
+// Enlarged labels can turn the tab bar into two rows. Reserve its actual
+// height for the last field, undo and the rest timer.
+if (typeof ResizeObserver !== "undefined") {
+  new ResizeObserver(([entry]) => {
+    const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.target.offsetHeight;
+    document.documentElement.style.setProperty("--tabs-h", Math.ceil(height) + "px");
+  }).observe($(".tabs"));
+}
+
+// A focused field can be inside the layout viewport but hidden behind the
+// floating tabs or the keyboard. Only move it when its edge is obscured.
+function revealField() {
+  const field = document.activeElement;
+  if (!view.contains(field) || !field.matches("input, select, textarea")) return;
+  const { top, bottom } = field.getBoundingClientRect();
+  const viewport = window.visualViewport;
+  const first = Math.max(viewport?.offsetTop || 0, $(".top").getBoundingClientRect().bottom);
+  const last = Math.min(viewport ? viewport.offsetTop + viewport.height : window.innerHeight,
+    $(".tabs").getBoundingClientRect().top, ...[...document.querySelectorAll("body > :is(.rest-timer, .undo-bar):not([hidden])")].map(el => el.getBoundingClientRect().top));
+  if (top < first + 8 || bottom > last - 8) {
+    window.scrollBy(0, (top + bottom - first - last) / 2);
+  }
+}
+view.addEventListener("focusin", () => requestAnimationFrame(revealField));
+window.visualViewport?.addEventListener("resize", revealField);
+
+// iOS may suspend a tab overnight. Recheck local time on resume as well as
+// at midnight. Never switch the destination of a sheet already being edited.
+let midnightTimer;
+function refreshDate() {
+  clearTimeout(midnightTimer);
+  if (document.hidden) return;
+  const now = new Date();
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  midnightTimer = setTimeout(refreshDate, tomorrow - now + 50);
+  const today = dayKey(now);
+  if (today === localDay || document.querySelector("dialog[open]")) return;
+  const previous = localDay;
+  localDay = today;
+  rollNutritionDay(previous, today);
+  const refreshWorkout = rollWorkoutDay(previous, today);
+  const tab = currentTab();
+  if (tab === "notes") return;
+  if (tab === "workouts" && !refreshWorkout) {
+    // Keep unfinished set fields and their keyboard intact. Only the date
+    // controls change when that workout is now on a previous day.
+    const heading = view.querySelector(".lift-log .title-row");
+    if (heading) heading.outerHTML = workoutHeading();
+    return;
+  }
+  render();
+}
 
 // ---------- data & backup ----------
 
@@ -417,6 +494,11 @@ try {
   storeError = e.message;
 }
 render();
+refreshDate();
+document.addEventListener("visibilitychange", refreshDate);
+window.addEventListener("pageshow", refreshDate);
+window.addEventListener("focus", refreshDate);
+document.addEventListener("close", refreshDate, true);
 // Serialize startup syncs so GitHub autoSync and Supabase accountAutoSync never
 // race into db.applyChanges().
 if (!storeError) {

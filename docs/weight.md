@@ -10,7 +10,7 @@ status: current
 
 # Weight
 
-Weigh-ins live on the Today tab, below the daily tip: a weight card with the 7-day average, the change on last week, progress to the goal weight, and a chart. Daily weight swings by 0.5-1 kg, so everything the card shows is built on the 7-day average, not the day's number.
+The weight card below Today's daily tip shows the 7-day average, change from last week, progress to the goal weight and a chart. Today and Progress share the lb/kg display choice (default lb). The editor and stored weigh-ins always use kg.
 
 | File | Role |
 |------|------|
@@ -35,7 +35,13 @@ A weigh-in is one weight in kg for one local day (store `weighIns`, keyed by the
 
 ## Chart
 
-An inline SVG: solid dots for measurements, a slate average line with a shaded area between real observations and a ring at the latest average, a dashed green line at the goal weight, and, with a target date, a dotted plan line from the start weight on the first weigh-in day to the goal on the target date. The goal value appears in the legend. A single observation has a marker but no trend line. Ranges: 1 month (30 days), 3 months (91 days, the default) and All time (the first weigh-in to the latest, extended to the target date when that is later). The y axis pads a narrow range to at least two display units and steps in round numbers; the goal is always kept in view. The SVG has a text label summarising it for screen readers.
+The inline SVG marks each measurement with a solid dot. A slate line traces the average, with a shaded area between observations and a ring around the latest average. A dashed green line shows the goal weight, labeled in the legend. A target date adds a dotted plan line from the starting average to the goal. A single observation has a marker and no trend line.
+
+The ranges span 1 month (30 days), 3 months (91 days) or All time (first weigh-in to latest, extended to the target date when later). The vertical axis covers at least two display units, steps in round numbers and keeps the goal in view. The chart has a text summary for screen readers.
+
+The default range is one month when the first and latest weigh-ins are less than 60 days apart, otherwise three months. The line and fill break when readings are more than seven days apart.
+
+Drag across the chart, use the arrow keys or step with the previous and next buttons to inspect actual weigh-ins. The readout gives the date, measurement, rolling average and number of days logged in that seven-day window. Tap it to edit that date. A vertical swipe scrolls the page.
 
 ## CSV import
 
@@ -53,7 +59,7 @@ Every weigh-in change (log, edit, delete, import) sets the profile's `weightKg` 
 
 ## Body scans
 
-A body scan is one InBody-style body composition printout (store `bodyScans`, version 10; shape in [data-flow.md](data-flow.md#store)), meant to be added about once a week. It lives on the Progress tab's Weight view under **Body scans**, with a one-line summary on the Overview.
+A body scan records one InBody-style printout in the [bodyScans store](data-flow.md#store), introduced in version 10. Add scans under Progress → Weight → **Body scans**. Overview shows a one-line summary of scans in the selected week.
 
 - **Kept apart from the weigh-ins.** A scan's weight is taken in clothes and at any time of day, so it is never written to `weighIns`, the 7-day average, the chart or the profile weight. The card instead says how far the scan read above that day's morning weigh-in, when there is one.
 - **What it records**: weight, skeletal muscle mass, body fat mass, percent body fat, visceral fat area (cm²), basal metabolic rate (kcal), lean body mass and ECW/TBW. Only the weight is required; a box left empty is stored as null. Masses are typed in lb or kg (the printout's unit, remembered per device in meta `scanUnit`) and stored in kg with 3 decimals so a typed lb value reads back exactly.

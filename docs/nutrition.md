@@ -46,7 +46,15 @@ Each meal header pairs a time-of-day icon with a text label and an Add button na
 
 Each log entry is one food eaten on one local day (`YYYY-MM-DD`) in one meal (breakfast, lunch, dinner, snacks). An entry stores its nutrients **per unit** (`base`) and the `amount` of units eaten, so editing the amount re-scales it, and later edits to a saved food never rewrite past days. Record shapes are in [data-flow.md](data-flow.md#store).
 
-The tab shows one day at a time (arrows step back and forward, never past today; the day label returns to today). For each meal: its entries (each showing its calories large with a small "kcal" unit, protein below; tap one to change the amount or meal, or remove it), an add button and, once it has entries, **Save as meal** (see [My meals](#my-meals)). When the day is empty and the day before has entries, a "Repeat" button copies them in. A second tap on Repeat while it is still copying is ignored, so the day is not doubled. "Remove from log" offers an Undo bar (`offerUndo`, [frontend.md](frontend.md#screen-reader-announcements)) that puts the entry back once and announces the restored day’s totals. Within this session a restore gets an `editedAt` later than the deletion even if they happen in the same millisecond, so the restore survives sync. Adding, changing or removing food tells screen readers the day's calories and protein against the targets ([frontend.md](frontend.md#screen-reader-announcements)).
+The tab shows [one day at a time](frontend.md#dates-and-unfinished-entries). Each meal has an Add button. Logged foods show calories and protein. Tap a food to change its amount or meal or to remove it. Once the meal has entries, [Save as meal](#my-meals) becomes available.
+
+**Remove from log** offers [Undo](frontend.md#screen-reader-announcements). Restoring a food gives it a later `editedAt` than the deletion, even within the same millisecond, so the restore survives sync. Screen readers announce the day's totals after an edit.
+
+## Repeat food
+
+When the preceding 30 days contain food, **Repeat food** opens on the most recent logged date. Choose a meal and its destination, or copy a whole day into the same meals. Select foods and adjust amounts before **Add food**. The preview uses the original per-unit values.
+
+`repeatItems` matches each destination entry once by meal and food key. It matches exact amounts and units first, then adjusted servings of the same food. **Already logged** items start unchecked and can be selected explicitly. Saving adds the selection together. If the destination changed, reopen the sheet to review it. Undo leaves later edits intact ([transaction details](data-flow.md#store)).
 
 ## Adding food
 
@@ -142,4 +150,4 @@ MEXT values: estimates in parentheses are kept as numbers, "Tr" counts as 0, pro
 
 ## Today tab
 
-The Today tab's Calories and Protein tiles, and smaller Carbs and Fat tiles under them, show what is left of today's targets (or how far over: the hint reads "over · target Ng"), with a bar; without a profile they show what was eaten and point to the profile. The Nutrition tab's summary card has a bar for each of the four. Today groups the tiles at the bottom in the Macros card, below weight, exercise and workouts.
+Today groups Calories, Protein, Carbs and Fat in the Macros card below weight, exercise and workouts. With a profile, each tile shows how much is left or over its target. Without a profile the tiles show logged intake and a button to set targets. Nutrition uses a calorie ring and macro bars. Both views round the target and intake separately before subtracting so the balance and over-target color agree with the displayed numbers.
